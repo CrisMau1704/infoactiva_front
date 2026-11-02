@@ -71,7 +71,7 @@ const model = ref([
             {
                 label: 'Áreas de Cliente',
                 icon: 'pi pi-fw pi-sitemap',
-                to: '/clientes/areas',
+                to: '/clientes/areacliente',
                 permiso: 'areas.ver'
             }
         ]

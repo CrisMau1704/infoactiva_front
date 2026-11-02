@@ -5,17 +5,23 @@ import { FilterMatchMode } from '@primevue/core/api';
 import { useToast } from 'primevue/usetoast';
 import { onMounted, ref } from 'vue';
 
+import { RegionalService } from '@/service/RegionalService';
+import MultiSelect from 'primevue/multiselect';
 const toast = useToast();
 const auth = useAuthStore(); // Para verificar permisos
 
 const dt = ref();
 const clientes = ref([]);
+const regionales = ref([]);
+const cargandoRegionales = ref(false);
 const cliente = ref({});
 const clienteDialog = ref(false);
 const deleteClienteDialog = ref(false);
 const submitted = ref(false);
 const loading = ref(false);
 const totalRecords = ref(0);
+
+
 
 const filters = ref({
     global: { value: null, matchMode: FilterMatchMode.CONTAINS },
@@ -57,7 +63,14 @@ async function cargarClientes() {
         }
 
         const response = await ClienteService.getClientes(params);
-        clientes.value = response.data;
+        clientes.value = (response.data ?? []).map(cliente => ({
+    ...cliente,
+    regionales_exportar: (cliente.cliente_regionales ?? [])
+        .filter(item => item.estado === 'activo')
+        .map(item => item.regional?.nombre)
+        .filter(Boolean)
+        .join(', ')
+}));
         totalRecords.value = response.meta.total;
     } catch (error) {
         toast.add({
@@ -71,8 +84,34 @@ async function cargarClientes() {
     }
 }
 
+async function cargarRegionales() {
+    cargandoRegionales.value = true;
+
+    try {
+        const response = await RegionalService.getRegionales({
+            por_pagina: 100
+        });
+
+        regionales.value = response.data ?? [];
+
+    } catch (error) {
+        console.error('Error cargando regionales:', error);
+
+        toast.add({
+            severity: 'error',
+            summary: 'Error',
+            detail: 'No se pudieron cargar las regionales',
+            life: 3000
+        });
+    } finally {
+        cargandoRegionales.value = false;
+    }
+}
+
+
 onMounted(() => {
     cargarClientes();
+    cargarRegionales();
 });
 
 // ============================================
@@ -116,14 +155,36 @@ function openNew() {
         telefono: '',
         direccion: '',
         estado: 'activo',
+        regionales: []
     };
     submitted.value = false;
     clienteDialog.value = true;
 }
 
-function editCliente(row) {
-    cliente.value = { ...row };
-    clienteDialog.value = true;
+async function editCliente(row) {
+    try {
+        const response = await ClienteService.getCliente(row.id_cliente);
+
+        const datos = response.data;
+
+        cliente.value = {
+            ...datos,
+            regionales: (datos.cliente_regionales ?? [])
+                .filter(item => item.estado === 'activo')
+                .map(item => Number(item.id_regional))
+        };
+
+        submitted.value = false;
+        clienteDialog.value = true;
+
+    } catch (error) {
+        toast.add({
+            severity: 'error',
+            summary: 'Error',
+            detail: error.message || 'No se pudo cargar el cliente',
+            life: 3000
+        });
+    }
 }
 
 function hideDialog() {
@@ -131,74 +192,86 @@ function hideDialog() {
     submitted.value = false;
 }
 
+
 async function saveCliente() {
     submitted.value = true;
 
-    // Validación básica frontend
-    if (!cliente.value.nombre?.trim() || !cliente.value.nit?.trim()) {
+    // Validaciones frontend
+    if (
+        !cliente.value.nombre?.trim() ||
+        !cliente.value.nit?.trim() ||
+        !cliente.value.regionales?.length
+    ) {
         return;
     }
 
     try {
+        const datos = {
+            nombre: cliente.value.nombre,
+            nit: cliente.value.nit,
+            email: cliente.value.email,
+            telefono: cliente.value.telefono,
+            direccion: cliente.value.direccion,
+            estado: cliente.value.estado,
+            regionales: cliente.value.regionales
+        };
+
         if (cliente.value.id_cliente) {
-            // Actualizar
-            const response = await ClienteService.updateCliente(cliente.value.id_cliente, {
-                nombre: cliente.value.nombre,
-                nit: cliente.value.nit,
-                email: cliente.value.email,
-                telefono: cliente.value.telefono,
-                direccion: cliente.value.direccion,
-                estado: cliente.value.estado,
-            });
+            // Actualizar cliente y sus regionales
+            await ClienteService.updateCliente(
+                cliente.value.id_cliente,
+                datos
+            );
 
             toast.add({
                 severity: 'success',
                 summary: 'Éxito',
-                detail: 'Cliente actualizado correctamente',
-                life: 3000,
+                detail: 'Cliente y regionales actualizados correctamente',
+                life: 3000
             });
+
         } else {
-            // Crear
-            const response = await ClienteService.createCliente({
-                nombre: cliente.value.nombre,
-                nit: cliente.value.nit,
-                email: cliente.value.email,
-                telefono: cliente.value.telefono,
-                direccion: cliente.value.direccion,
-                estado: cliente.value.estado,
-            });
+            // Crear cliente y habilitar regionales
+            await ClienteService.createCliente(datos);
 
             toast.add({
                 severity: 'success',
                 summary: 'Éxito',
-                detail: 'Cliente creado correctamente',
-                life: 3000,
+                detail: 'Cliente registrado con sus regionales correctamente',
+                life: 3000
             });
         }
 
         clienteDialog.value = false;
         cliente.value = {};
-        cargarClientes();
+        submitted.value = false;
+
+        await cargarClientes();
+
     } catch (error) {
-        // Manejo de errores de validación (422)
         if (error.status === 422 && error.errors) {
-            const mensajes = Object.values(error.errors).flat().join(', ');
+            const mensajes = Object.values(error.errors)
+                .flat()
+                .join(', ');
+
             toast.add({
                 severity: 'error',
                 summary: 'Error de validación',
                 detail: mensajes,
-                life: 5000,
+                life: 5000
             });
+
         } else {
             toast.add({
                 severity: 'error',
                 summary: 'Error',
                 detail: error.message || 'No se pudo guardar el cliente',
-                life: 3000,
+                life: 3000
             });
         }
     }
 }
+
 
 // ============================================
 // CRUD: Eliminar
@@ -247,6 +320,13 @@ function puedeEditar() {
 }
 function puedeEliminar() {
     return auth.permisos?.includes('clientes.eliminar');
+}
+
+function obtenerRegionales(cliente) {
+    return (cliente.cliente_regionales ?? [])
+        .filter(item => item.estado === 'activo')
+        .map(item => item.regional?.nombre)
+        .filter(Boolean);
 }
 </script>
 
@@ -307,6 +387,34 @@ function puedeEliminar() {
             <Column field="email" header="Correo" sortable style="min-width: 16rem"></Column>
             <Column field="telefono" header="Teléfono" sortable style="min-width: 10rem"></Column>
             <Column field="direccion" header="Dirección" sortable style="min-width: 16rem"></Column>
+            
+
+<Column
+    field="regionales_exportar"
+    header="Regionales asignadas"
+    style="min-width: 10rem"
+>
+    <template #body="slotProps">
+        <div class="flex flex-wrap gap-2">
+            <Tag
+                v-for="regional in obtenerRegionales(slotProps.data)"
+                :key="regional"
+                :value="regional"
+                severity="info"
+            />
+
+            <span
+                v-if="obtenerRegionales(slotProps.data).length === 0"
+                class="text-gray-400"
+            >
+                Sin regionales asignadas
+            </span>
+        </div>
+    </template>
+</Column>
+
+
+            
             <Column field="estado" header="Estado" sortable style="min-width: 8rem">
                 <template #body="slotProps">
                     <Tag :value="slotProps.data.estado" :severity="getEstadoSeverity(slotProps.data.estado)" />
@@ -381,6 +489,33 @@ function puedeEliminar() {
                 <div>
                     <label for="direccion" class="block font-bold mb-2">Dirección</label>
                     <InputText id="direccion" v-model.trim="cliente.direccion" fluid />
+                </div>
+
+                <div>
+                    <label for="regionales" class="block font-bold mb-2">
+                        Regionales habilitadas *
+                    </label>
+
+                    <MultiSelect
+                        id="regionales"
+                        v-model="cliente.regionales"
+                        :options="regionales"
+                        optionLabel="nombre"
+                        optionValue="id_regional"
+                        placeholder="Seleccione una o varias regionales"
+                        display="chip"
+                        filter
+                        :loading="cargandoRegionales"
+                        :invalid="submitted && !cliente.regionales?.length"
+                        fluid
+                    />
+
+                    <small
+                        v-if="submitted && !cliente.regionales?.length"
+                        class="text-red-500"
+                    >
+                        Debe seleccionar al menos una regional.
+                    </small>
                 </div>
 
                 <div>

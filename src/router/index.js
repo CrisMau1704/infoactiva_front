@@ -55,10 +55,10 @@ const router = createRouter({
                     meta: { permiso: 'clientes.ver' }
                 },
                 {
-                    path: '/clientes/stock',
-                    name: 'stock',
-                    component: () => import('@/views/clientes/Stock.vue')
-                    // Cuando tengas el permiso: meta: { permiso: 'stock.ver' }
+                    path: '/clientes/areacliente',
+                    name: 'areacliente',
+                    component: () => import('@/views/clientes/AreaCliente.vue')
+                    // Cuando tengas el permiso: meta: { permiso: 'areas.ver' }
                 },
 
                 // --- Configuración ---
