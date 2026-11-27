@@ -47,6 +47,14 @@ const router = createRouter({
                     component: () => import('@/views/Dashboard.vue')
                 },
 
+                // --- Operaciones ---
+                {
+                    path: '/operaciones/cajas',
+                    name: 'cajas',
+                    component: () => import('@/views/operaciones/Cajas.vue'),
+                    meta: { permiso: 'cajas.ver' }
+                },
+
                 // --- Clientes ---
                 {
                     path: '/clientes/clientes',

@@ -48,7 +48,13 @@ const puedeDesactivar = computed(() => auth.tienePermiso('usuarios.eliminar'));
 const esEdicion = computed(() => !!usuario.value.id_usuario);
 
 // Solo muestra los almacenes de la regional elegida
-const almacenesFiltrados = computed(() => almacenes.value.filter((a) => !usuario.value.id_regional || a.id_regional === usuario.value.id_regional));
+const almacenesFiltrados = computed(() =>
+    almacenes.value.filter((a) =>
+        a.estado === 'activo' &&
+        usuario.value.id_regional &&
+        Number(a.id_regional) === Number(usuario.value.id_regional)
+    )
+);
 
 function esUsuarioActual(row) {
     return row.id_usuario === auth.user?.id_usuario;
@@ -291,7 +297,7 @@ function getEstadoSeverity(estado) {
             <Column header="Regional" style="min-width: 9rem">
                 <template #body="{ data }">{{ data.regional?.nombre ?? '—' }}</template>
             </Column>
-            <Column header="Almacén" style="min-width: 9rem">
+            <Column header="Agencia" style="min-width: 9rem">
                 <template #body="{ data }">{{ data.almacen?.nombre ?? '—' }}</template>
             </Column>
             <Column field="estado" header="Estado" sortable style="min-width: 8rem">
@@ -350,7 +356,7 @@ function getEstadoSeverity(estado) {
     <small v-if="errorCampo('id_regional')" class="text-red-500">{{ errorCampo('id_regional') }}</small>
 </div>
                     <div>
-                        <label for="almacen" class="block font-bold mb-2">Almacén</label>
+                        <label for="almacen" class="block font-bold mb-2">Agencía</label>
                         <Select id="almacen" v-model="usuario.id_almacen" :options="almacenesFiltrados" optionLabel="nombre" optionValue="id_almacen" placeholder="Sin almacén" showClear :invalid="!!errorCampo('id_almacen')" fluid />
                         <small v-if="errorCampo('id_almacen')" class="text-red-500">{{ errorCampo('id_almacen') }}</small>
                     </div>

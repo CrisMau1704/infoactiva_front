@@ -27,10 +27,10 @@ const model = ref([
         icon: 'pi pi-fw pi-briefcase',
         items: [
             {
-                label: 'Stock de Cajas',
-                icon: 'pi pi-fw pi-box',
-                to: '/operaciones/stock',
-                permiso: 'stock.ver'
+                label: 'Cajas en cabaña',
+                icon: 'pi pi-fw pi-inbox',
+                to: '/operaciones/cajas',
+                permiso: 'cajas.ver'
             },
             {
                 label: 'Salida de Cajas',
@@ -44,12 +44,7 @@ const model = ref([
                 to: '/operaciones/guias-ingreso',
                 permiso: 'guias_ingreso.ver'
             },
-            {
-                label: 'Cajas',
-                icon: 'pi pi-fw pi-inbox',
-                to: '/operaciones/cajas',
-                permiso: 'cajas.ver'
-            },
+            
             {
                 label: 'Ubicaciones',
                 icon: 'pi pi-fw pi-map-marker',
@@ -129,7 +124,7 @@ const model = ref([
                 permiso: 'regionales.ver'
             },
             {
-                label: 'Almacenes',
+                label: 'Agencias',
                 icon: 'pi pi-fw pi-building',
                 to: '/configuracion/almacenes',
                 permiso: 'almacenes.ver'

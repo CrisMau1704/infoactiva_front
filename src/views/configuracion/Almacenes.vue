@@ -225,7 +225,7 @@ function getEstadoSeverity(estado) {
     <div class="card">
         <Toolbar class="mb-6">
             <template #start>
-                <Button v-if="puedeCrear" label="Nuevo almacén" icon="pi pi-plus" class="mr-2" @click="openNew" />
+                <Button v-if="puedeCrear" label="Nueva agencía" icon="pi pi-plus" class="mr-2" @click="openNew" />
             </template>
         </Toolbar>
 
@@ -248,7 +248,7 @@ function getEstadoSeverity(estado) {
         >
             <template #header>
                 <div class="flex flex-wrap gap-2 items-center justify-between">
-                    <h4 class="m-0">Almacenes</h4>
+                    <h4 class="m-0">Agencias</h4>
                     <div class="flex flex-wrap gap-2">
                         <Select v-model="filtroRegional" :options="regionales" optionLabel="nombre" optionValue="id_regional" placeholder="Todas las regionales" showClear @change="reiniciarYCargar" />
                         <Select v-model="filtroEstado" :options="estados" optionLabel="label" optionValue="value" placeholder="Todos los estados" showClear @change="reiniciarYCargar" />
@@ -284,7 +284,7 @@ function getEstadoSeverity(estado) {
         </DataTable>
 
         <!-- Formulario crear / editar -->
-        <Dialog v-model:visible="almacenDialog" :style="{ width: '550px' }" :header="esEdicion ? 'Editar almacén' : 'Nuevo almacén'" modal>
+        <Dialog v-model:visible="almacenDialog" :style="{ width: '550px' }" :header="esEdicion ? 'Editar agencia' : 'Nueva agencia'" modal>
             <div class="flex flex-col gap-4">
                 <div>
                     <label for="regional" class="block font-bold mb-2">Regional *</label>
