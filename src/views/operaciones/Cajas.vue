@@ -223,6 +223,19 @@ function estadoSeverity(estado) {
     if (estado === 'EN CUSTODIA' || estado === 'EN_CUSTODIA') return 'info';
     return 'secondary';
 }
+function formatearFecha(fecha) {
+    if (!fecha) return '—';
+
+    return new Date(fecha).toLocaleString('es-BO', {
+        timeZone: 'America/La_Paz',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    });
+}
 
 onMounted(() => {
     cargarRegionales();
@@ -336,7 +349,7 @@ onMounted(() => {
 
             <Column header="Fecha de registro">
                 <template #body="{ data }">
-                    {{ data.fecha_creacion || '—' }}
+                    {{ formatearFecha(data.fecha_creacion) }}
                 </template>
             </Column>
 

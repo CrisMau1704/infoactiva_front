@@ -55,6 +55,13 @@ const router = createRouter({
                     meta: { permiso: 'cajas.ver' }
                 },
 
+                {
+                    path: '/operaciones/guias-salida',
+                    name: 'guias-salida',
+                    component: () => import('@/views/operaciones/GuiasSalida.vue'),
+                    meta: { permiso: 'guias_salida.ver' }
+                },
+
                 // --- Clientes ---
                 {
                     path: '/clientes/clientes',

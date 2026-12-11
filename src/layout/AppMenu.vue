@@ -33,8 +33,8 @@ const model = ref([
                 permiso: 'cajas.ver'
             },
             {
-                label: 'Salida de Cajas',
-                icon: 'pi pi-fw pi-sign-out',
+                label: 'Guías de salida',
+                icon: 'pi pi-fw pi-truck',
                 to: '/operaciones/guias-salida',
                 permiso: 'guias_salida.ver'
             },
