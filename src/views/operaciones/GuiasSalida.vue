@@ -27,6 +27,7 @@ const porPagina = ref(10);
 const totalRecords = ref(0);
 const formulario = ref({});
 const puedeCrear = computed(() => auth.tienePermiso('guias_salida.crear'));
+const puedeVerRegionales = computed(() => auth.tienePermiso('regionales.ver'));
 const regionalesActivas = computed(() => regionales.value.filter(r => r.estado === 'activo'));
 const tipos = [
     { label: 'Cartón', value: 'CARTON' },
@@ -341,7 +342,10 @@ function imprimirEtiquetas(lista = codigos.value) {
     }
 }
 onMounted(() => {
-    cargarRegionales();
+    if (puedeVerRegionales.value) {
+        cargarRegionales();
+    }
+
     cargarGuias();
 });
 </script>
@@ -357,7 +361,16 @@ onMounted(() => {
                 <div class="flex flex-wrap gap-3 justify-between items-center">
                     <h4 class="m-0">Guías de salida de almacén</h4>
                     <div class="flex flex-wrap gap-2">
-                        <Select v-model="filtroRegional" :options="regionalesActivas" optionLabel="nombre" optionValue="id_regional" placeholder="Todas las regionales" showClear @change="buscarGuias" />
+                        <Select
+    v-if="puedeVerRegionales"
+    v-model="filtroRegional"
+    :options="regionalesActivas"
+    optionLabel="nombre"
+    optionValue="id_regional"
+    placeholder="Todas las regionales"
+    showClear
+    @change="buscarGuias"
+/>
                         <InputText v-model="buscar" placeholder="Buscar guía..." @keyup.enter="buscarGuias" />
                         <Button icon="pi pi-search" @click="buscarGuias" />
                     </div>
@@ -366,7 +379,9 @@ onMounted(() => {
             <Column field="id_guia_salida" header="N.º guía" />
             <Column header="Cliente"><template #body="{data}">{{ data.nombre_cliente || data.cliente?.nombre || data.id_cliente }}</template></Column>
             <Column header="Regional"><template #body="{data}">{{ data.nombre_regional || data.regional?.nombre || data.id_regional }}</template></Column>
-            <Column field="cantidad_cajas" header="Cajas" />
+            <Column field="rango_desde" header="Desde" />
+            <Column field="rango_hasta" header="Hasta" />
+            <Column field="cantidad_cajas" header="Cantidad" />
             <Column header="Fecha"><template #body="{data}">{{ fecha(data.fecha_generacion) }}</template></Column>
             <Column header="Estado"><template #body="{data}"><Tag :value="data.estado" :severity="severity(data.estado)" /></template></Column>
             <Column header="Acciones"><template #body="{data}"><Button icon="pi pi-eye" label="Ver / imprimir" text @click="verGuia(data.id_guia_salida)" /></template></Column>

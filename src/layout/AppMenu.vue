@@ -39,7 +39,7 @@ const model = ref([
                 permiso: 'guias_salida.ver'
             },
             {
-                label: 'Ingreso de Cajas',
+                label: 'Guías de Ingreso',
                 icon: 'pi pi-fw pi-sign-in',
                 to: '/operaciones/guias-ingreso',
                 permiso: 'guias_ingreso.ver'

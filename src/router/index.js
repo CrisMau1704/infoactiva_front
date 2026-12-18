@@ -62,6 +62,14 @@ const router = createRouter({
                     meta: { permiso: 'guias_salida.ver' }
                 },
 
+                {
+                    path: '/operaciones/guias-ingreso',
+                    name: 'guias-ingreso',
+                    component: () => import('@/views/operaciones/GuiasIngreso.vue'),
+                    meta: {
+                        permiso: 'guias_ingreso.ver'
+                    }
+                },
                 // --- Clientes ---
                 {
                     path: '/clientes/clientes',

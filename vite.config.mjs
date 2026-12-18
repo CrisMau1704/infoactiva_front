@@ -10,7 +10,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
     optimizeDeps: {
         noDiscovery: true,
-        include: ['jsbarcode']
+        include: ['jsbarcode', '@zxing/browser']
     },
     plugins: [
         vue(),
