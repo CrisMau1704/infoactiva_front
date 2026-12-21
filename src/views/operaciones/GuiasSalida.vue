@@ -230,13 +230,39 @@ const rangos = computed(() => {
 });
 function escapeHtml(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function imprimir(titulo, contenido, css) {
-    const ventana = window.open('', '_blank', 'width=900,height=700');
-    if (!ventana) { aviso(new Error('Permita las ventanas emergentes para imprimir.')); return; }
-    ventana.opener = null;
-    ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${escapeHtml(titulo)}</title><style>${css}</style></head><body>${contenido}</body></html>`);
-    ventana.document.close();
-    ventana.focus();
-    ventana.print();
+    const iframe = document.createElement('iframe');
+
+    iframe.style.position = 'fixed';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+
+    iframe.onload = () => {
+        const ventana = iframe.contentWindow;
+
+        ventana.onafterprint = () => {
+            iframe.remove();
+        };
+
+        ventana.focus();
+        ventana.print();
+    };
+
+    iframe.srcdoc = `
+        <!DOCTYPE html>
+        <html lang="es">
+            <head>
+                <meta charset="utf-8">
+                <title>${escapeHtml(titulo)}</title>
+                <style>${css}</style>
+            </head>
+            <body>
+                ${contenido}
+            </body>
+        </html>
+    `;
+
+    document.body.appendChild(iframe);
 }
 function imprimirGuia() {
     const g = detalle.value;

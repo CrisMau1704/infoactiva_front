@@ -160,11 +160,26 @@ function imprimirGuia() {
     const e = escapeHtml;
     const filas = Array.from({ length: Math.max(8, rangos.value.length) }, (_, i) => { const r = rangos.value[i]; return `<tr><td>${i+1}</td><td>${r?.cantidad ?? ''}</td><td>${e(r?.desde)}</td><td>${e(r?.hasta)}</td></tr>`; }).join('');
     const campo = (n,v) => `<div><b>${n}:</b> ${e(v)}</div>`;
-    const ventana = window.open('', '_blank', 'width=900,height=700');
-    if (!ventana) { aviso(new Error('Permita las ventanas emergentes para imprimir.')); return; }
-    ventana.opener = null;
-    ventana.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guía de ingreso</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:10pt Arial;color:#163340}header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid}h2{font-size:14pt}.datos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:15px 0}.datos div{border-bottom:1px dotted #888;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse}td,th{border:1px solid;padding:5px;text-align:center;overflow-wrap:anywhere}td{height:25px}thead{display:table-header-group}tr{break-inside:avoid}footer{display:flex;break-inside:avoid;margin-top:20px}footer div{flex:1;border:1px solid;padding:8px;min-width:0;overflow-wrap:anywhere}footer span{display:block;margin-top:45px;border-top:1px solid;text-align:center}</style></head><body><header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE INGRESO DE ALMACÉN</h2><b>N.º ${e(String(g.id_guia_ingreso).padStart(6,'0'))}</b></header><div class="datos">${campo('Cliente',g.cliente?.nombre)}${campo('Área',g.area?.nombre)}${campo('Responsable del recojo',g.nombre_responsable)}${campo('Regional',g.regional?.nombre)}${campo('Almacén',g.almacen?.nombre)}${campo('Fecha y hora de recojo',fecha(g.fecha_recojo))}</div><table><thead><tr><th rowspan="2">N.º</th><th rowspan="2">Cantidad</th><th colspan="2">RANGOS</th></tr><tr><th>DESDE</th><th>HASTA</th></tr></thead><tbody>${filas}</tbody></table><p><b>Total recogido: ${e(g.cantidad_recogida)} cajas</b></p><p>Observaciones: ${e(g.observaciones)}</p><footer><div><b>CLIENTE</b><p>Nombre: ${e(g.nombre_entrega_cliente)}</p><span>ENTREGUÉ CONFORME</span></div><div><b>RECIBE INFOACTIVA</b><p>Nombre: ${e(g.nombre_responsable)}</p><span>RECIBÍ CONFORME</span></div><div><b>ALMACÉN INFOACTIVA</b><p>Nombre: __________________</p><p>Cargo: __________________</p><p>Hora: __________________</p><span>V.º B.º JEFE DE ALMACÉN</span></div></footer></body></html>`);
-    ventana.document.close(); ventana.focus(); ventana.print();
+    const iframe = document.createElement('iframe');
+
+    iframe.style.position = 'fixed';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+
+    iframe.onload = () => {
+        const ventana = iframe.contentWindow;
+
+        ventana.onafterprint = () => {
+            iframe.remove();
+        };
+
+        ventana.focus();
+        ventana.print();
+    };
+
+    iframe.srcdoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guía de ingreso</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:10pt Arial;color:#163340}header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid}h2{font-size:14pt}.datos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:15px 0}.datos div{border-bottom:1px dotted #888;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse}td,th{border:1px solid;padding:5px;text-align:center;overflow-wrap:anywhere}td{height:25px}thead{display:table-header-group}tr{break-inside:avoid}footer{display:flex;break-inside:avoid;margin-top:20px}footer div{flex:1;border:1px solid;padding:8px;min-width:0;overflow-wrap:anywhere}footer span{display:block;margin-top:45px;border-top:1px solid;text-align:center}</style></head><body><header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE INGRESO DE ALMACÉN</h2><b>N.º ${e(String(g.id_guia_ingreso).padStart(6,'0'))}</b></header><div class="datos">${campo('Cliente',g.cliente?.nombre)}${campo('Área',g.area?.nombre)}${campo('Responsable del recojo',g.nombre_responsable)}${campo('Regional',g.regional?.nombre)}${campo('Almacén',g.almacen?.nombre)}${campo('Fecha y hora de recojo',fecha(g.fecha_recojo))}</div><table><thead><tr><th rowspan="2">N.º</th><th rowspan="2">Cantidad</th><th colspan="2">RANGOS</th></tr><tr><th>DESDE</th><th>HASTA</th></tr></thead><tbody>${filas}</tbody></table><p><b>Total recogido: ${e(g.cantidad_recogida)} cajas</b></p><p>Observaciones: ${e(g.observaciones)}</p><footer><div><b>CLIENTE</b><p>Nombre: ${e(g.nombre_entrega_cliente)}</p><span>ENTREGUÉ CONFORME</span></div><div><b>RECIBE INFOACTIVA</b><p>Nombre: ${e(g.nombre_responsable)}</p><span>RECIBÍ CONFORME</span></div><div><b>ALMACÉN INFOACTIVA</b><p>Nombre: __________________</p><p>Cargo: __________________</p><p>Hora: __________________</p><span>V.º B.º JEFE DE ALMACÉN</span></div></footer></body></html>`;
+    document.body.appendChild(iframe);
 }
 onMounted(cargarGuias);
 onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; });
