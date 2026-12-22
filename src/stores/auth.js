@@ -1,84 +1,96 @@
 import { defineStore } from 'pinia';
 
 export const useAuthStore = defineStore('auth', {
-    // ========================================
-    // ESTADO: Datos que se guardan en memoria
-    // ========================================
+
     state: () => ({
-        // Usuario logueado (id, nombre, email, rol)
         user: JSON.parse(sessionStorage.getItem('user') || 'null'),
-
-        // Token de Sanctum para autenticar peticiones
         token: sessionStorage.getItem('token') || null,
-
-        // Array de permisos: ['clientes.ver', 'clientes.crear', ...]
         permisos: JSON.parse(sessionStorage.getItem('permisos') || '[]'),
+
+        ultimaActividad: Number(
+            sessionStorage.getItem('ultimaActividad') || 0
+        ),
+
+        tiempoInactividad: 30 * 60 * 1000,
     }),
 
-    // ========================================
-    // GETTERS: Propiedades calculadas
-    // ========================================
     getters: {
-        // ¿El usuario está logueado?
         estaLogueado: (state) => !!state.token,
 
-        // Nombre del usuario
         nombreUsuario: (state) => state.user?.nombre || '',
 
-        // Email del usuario
         emailUsuario: (state) => state.user?.email || '',
 
-        // Nombre del rol (Administrador, Jefe de Almacén, etc.)
         rolUsuario: (state) => state.user?.rol?.nombre || '',
 
-        // ID del rol
         idRol: (state) => state.user?.rol?.id_rol || null,
+
+        esAdministrador: (state) =>
+            Number(state.user?.rol?.id_rol) === 1,
+
+        tieneAccesoNacional() {
+            return this.esAdministrador ||
+                this.permisos.includes('regionales.acceso_nacional');
+        },
+
+        idRegional: (state) => {
+            const id = state.user?.id_regional ??
+                state.user?.regional?.id_regional;
+
+            return id ? Number(id) : null;
+        },
+
+        nombreRegional: (state) =>
+            state.user?.regional?.nombre || '',
     },
 
-    // ========================================
-    // ACTIONS: Funciones que modifican el estado
-    // ========================================
     actions: {
-        /**
-         * Guarda los datos de autenticación después del login
-         * Se usa en Login.vue
-         */
+
         setAuth(user, token, permisos) {
             this.user = user;
             this.token = token;
             this.permisos = permisos;
 
-            // Persistir en sessionStorage (sobrevive recargas)
             sessionStorage.setItem('user', JSON.stringify(user));
             sessionStorage.setItem('token', token);
             sessionStorage.setItem('permisos', JSON.stringify(permisos));
+
+            this.registrarActividad();
         },
 
-        /**
-         * Limpia los datos de autenticación (logout)
-         */
+        registrarActividad() {
+            if (!this.token) return;
+
+            this.ultimaActividad = Date.now();
+
+            sessionStorage.setItem(
+                'ultimaActividad',
+                String(this.ultimaActividad)
+            );
+        },
+
+        sesionExpirada() {
+            if (!this.token) return false;
+
+            return Date.now() - this.ultimaActividad >= this.tiempoInactividad;
+        },
+
         logout() {
             this.user = null;
             this.token = null;
             this.permisos = [];
+            this.ultimaActividad = 0;
 
             sessionStorage.removeItem('user');
             sessionStorage.removeItem('token');
             sessionStorage.removeItem('permisos');
+            sessionStorage.removeItem('ultimaActividad');
         },
 
-        /**
-         * Verifica si el usuario tiene un permiso específico
-         * Uso: auth.tienePermiso('clientes.crear')
-         */
         tienePermiso(codigo) {
             return this.permisos.includes(codigo);
         },
 
-        /**
-         * Verifica si tiene AL MENOS UNO de los permisos de la lista
-         * Uso: auth.tieneAlgunPermiso(['clientes.ver', 'clientes.crear'])
-         */
         tieneAlgunPermiso(codigos) {
             return codigos.some((c) => this.permisos.includes(c));
         },

@@ -7,6 +7,7 @@ import { useToast } from 'primevue/usetoast';
 import { computed, onMounted, ref } from 'vue';
 const toast = useToast();
 const auth = useAuthStore();
+const accesoNacional = computed(() => Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional'));
 
 
 const cajas = ref([]);
@@ -128,7 +129,7 @@ async function cargarRegionales() {
 
 function abrirRegistro() {
     formulario.value = {
-        id_regional: filtroRegional.value,
+        id_regional: accesoNacional.value ? filtroRegional.value : (regionalesActivas.value[0]?.id_regional ?? null),
         cantidad: 1,
         tipo: null
     };
@@ -181,7 +182,7 @@ async function guardarCajas() {
         dialogVisible.value = false;
 
         // Mostrar las cajas de la regional donde se registró el lote
-        filtroRegional.value = formulario.value.id_regional;
+        filtroRegional.value = null;
         filtroTipo.value = null;
         buscar.value = '';
         pagina.value = 1;
@@ -289,6 +290,7 @@ onMounted(() => {
 
                     <div class="flex flex-wrap gap-2">
                         <Select
+                            v-if="accesoNacional"
                             v-model="filtroRegional"
                             :options="regionalesActivas"
                             optionLabel="nombre"
@@ -371,6 +373,7 @@ onMounted(() => {
                     <label class="block font-bold mb-2">Regional *</label>
                     <Select
                         v-model="formulario.id_regional"
+                        :disabled="!accesoNacional"
                         :options="regionalesActivas"
                         optionLabel="nombre"
                         optionValue="id_regional"

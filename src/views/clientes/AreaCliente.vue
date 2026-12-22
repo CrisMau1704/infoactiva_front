@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from 'vue';
 
 const toast = useToast();
 const auth = useAuthStore();
+const accesoNacional = computed(() => Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional'));
 const dt = ref();
 const areas = ref([]);
 const clientes = ref([]);
@@ -46,8 +47,15 @@ async function cargarClientes() {
     try {
         // Requiere que el endpoint de clientes permita obtener el catálogo completo.
         // Si el backend pagina, crear un endpoint de catálogo para los Select.
-        const response = await ClienteService.getClientes({ por_pagina: 1000 });
-        clientes.value = response.data ?? [];
+        let page = 1;
+        const lista = [];
+        while (true) {
+            const response = await ClienteService.getClientes({ por_pagina: 100, page });
+            lista.push(...(response.data ?? []));
+            if (page >= (response.meta?.ultima_pagina ?? response.meta?.last_page ?? 1)) break;
+            page++;
+        }
+        clientes.value = lista;
     } catch (error) {
         notificar('error', 'Error', mensajeError(error, 'No se pudieron cargar los clientes'));
     }
@@ -113,6 +121,9 @@ async function cargarRegionalesCliente(idCliente) {
         const response = await ClienteService.getCliente(idCliente);
 
         regionalesCliente.value = response.data?.cliente_regionales ?? [];
+        if (!area.value.id_area && !accesoNacional.value && opcionesRegionales.value.length === 1) {
+            area.value.id_cliente_regional = opcionesRegionales.value[0].value;
+        }
 
     } catch (error) {
         notificar(
@@ -306,6 +317,7 @@ function puedeEliminar() { return auth.permisos?.includes('areas.eliminar'); }
         placeholder="Seleccione un cliente"
         filter
         fluid
+        :disabled="!!area.id_area"
         :invalid="submitted && !area.id_cliente"
         @change="onCambiarCliente"
     />
@@ -331,7 +343,7 @@ function puedeEliminar() { return auth.permisos?.includes('areas.eliminar'); }
         optionLabel="label"
         optionValue="value"
         placeholder="Seleccione una regional"
-        :disabled="!area.id_cliente || cargandoRegionales"
+        :disabled="!!area.id_area || !accesoNacional || !area.id_cliente || cargandoRegionales"
         :loading="cargandoRegionales"
         :invalid="submitted && !area.id_cliente_regional"
         fluid

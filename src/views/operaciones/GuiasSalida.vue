@@ -9,6 +9,7 @@ import { useToast } from 'primevue/usetoast';
 import { computed, onMounted, ref } from 'vue';
 
 const auth = useAuthStore();
+const accesoNacional = computed(() => Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional'));
 const toast = useToast();
 const guias = ref([]);
 const regionales = ref([]);
@@ -74,6 +75,12 @@ async function cargarGuias() {
 }
 
 async function cargarRegionales() {
+    if (!puedeVerRegionales.value) {
+        const regional = auth.user?.regional;
+        const id = auth.user?.id_regional ?? regional?.id_regional;
+        if (!accesoNacional.value && id) regionales.value = [{ id_regional: Number(id), nombre: regional?.nombre ?? `Regional ${id}`, estado: 'activo' }];
+        return;
+    }
     try { regionales.value = (await RegionalService.getRegionales({ por_pagina: 100 })).data; }
     catch (error) { aviso(error); }
 }
@@ -85,8 +92,17 @@ async function cargarClientes() {
     if (!formulario.value.id_regional) return;
     try {
         // Cargar clientes de la regional seleccionada.
-        const data = await ClienteService.getClientes({ id_regional: formulario.value.id_regional, por_pagina: 100 });
-        if (actual === solicitudClientes) clientes.value = data.data;
+        const idRegional = formulario.value.id_regional;
+        let page = 1;
+        const lista = [];
+        while (true) {
+            const data = await ClienteService.getClientes({ id_regional: idRegional, por_pagina: 100, page });
+            if (actual !== solicitudClientes) return;
+            lista.push(...(data.data ?? []));
+            if (page >= (data.meta?.ultima_pagina ?? data.meta?.last_page ?? 1)) break;
+            page++;
+        }
+        clientes.value = lista.filter(c => (c.cliente_regionales ?? []).some(r => Number(r.id_regional) === Number(idRegional) && r.estado === 'activo'));
     } catch (error) { if (actual === solicitudClientes) aviso(error); }
 }
 async function cargarAreas() {
@@ -101,10 +117,10 @@ async function cargarAreas() {
         let page = 1;
         let lista = [];
         do {
-            const data = await AreaClienteService.getAreas({ id_cliente: idCliente, estado: 'activo', por_pagina: 100, page });
+            const data = await AreaClienteService.getAreas({ id_cliente: idCliente, id_regional: formulario.value.id_regional, estado: 'activo', por_pagina: 100, page });
             if (actual !== solicitudAreas) return;
             lista.push(...(data.data || []));
-            if (page >= (data.meta?.last_page || 1)) break;
+            if (page >= (data.meta?.ultima_pagina ?? data.meta?.last_page ?? 1)) break;
             page++;
         } while (true);
         areas.value = lista.filter(a => Number(a.id_cliente) === Number(idCliente) && a.estado === 'activo');
@@ -142,11 +158,12 @@ function cambiarRegional() {
 
 function abrirRegistro() {
     formulario.value = {
-        id_regional: filtroRegional.value,
+        id_regional: accesoNacional.value ? filtroRegional.value : (regionalesActivas.value[0]?.id_regional ?? null),
         id_cliente: null,
         id_area: null,
         nombre_solicitante: '',
         cargo_solicitante: '',
+        nombre_responsable_entrega: '',
         direccion_entrega: '',
         fecha_solicitud: '',
         fecha_entrega_programada: '',
@@ -368,7 +385,7 @@ function imprimirEtiquetas(lista = codigos.value) {
     }
 }
 onMounted(() => {
-    if (puedeVerRegionales.value) {
+    if (puedeVerRegionales.value || puedeCrear.value) {
         cargarRegionales();
     }
 
@@ -380,7 +397,7 @@ onMounted(() => {
     <div class="card">
         <Toolbar class="mb-6">
             <template #start><Button v-if="puedeCrear" label="Nueva guía de salida" icon="pi pi-plus" @click="abrirRegistro" /></template>
-            <template #end><Button label="Actualizar" icon="pi pi-refresh" outlined @click="cargarGuias" /></template>
+            
         </Toolbar>
         <DataTable :value="guias" dataKey="id_guia_salida" :loading="loading" lazy paginator :rows="porPagina" :first="(pagina-1)*porPagina" :totalRecords="totalRecords" :rowsPerPageOptions="[10,25,50]" @page="onPage">
             <template #header>
@@ -388,7 +405,7 @@ onMounted(() => {
                     <h4 class="m-0">Guías de salida de almacén</h4>
                     <div class="flex flex-wrap gap-2">
                         <Select
-    v-if="puedeVerRegionales"
+    v-if="accesoNacional && puedeVerRegionales"
     v-model="filtroRegional"
     :options="regionalesActivas"
     optionLabel="nombre"
@@ -415,7 +432,7 @@ onMounted(() => {
         </DataTable>
         <Dialog v-model:visible="dialogVisible" modal header="Nueva guía de salida" :style="{width:'850px',maxWidth:'95vw'}" :closable="!guardando">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div><label class="block font-bold mb-2">Regional *</label><Select v-model="formulario.id_regional" :options="regionalesActivas" optionLabel="nombre" optionValue="id_regional" placeholder="Seleccione regional" fluid :disabled="guardando" @change="cambiarRegional" /></div>
+                <div><label class="block font-bold mb-2">Regional *</label><Select v-model="formulario.id_regional" :options="regionalesActivas" optionLabel="nombre" optionValue="id_regional" placeholder="Seleccione regional" fluid :disabled="guardando || !accesoNacional" @change="cambiarRegional" /></div>
                 <div><label class="block font-bold mb-2">Cliente *</label><Select v-model="formulario.id_cliente" :options="clientes" optionLabel="nombre" optionValue="id_cliente" placeholder="Seleccione cliente" filter fluid :disabled="guardando || !formulario.id_regional" @change="cargarAreas" /></div>
                 <div class="md:col-span-2"><label class="block font-bold mb-2">Área del cliente *</label><Select v-model="formulario.id_area" :options="areas" optionLabel="nombre" optionValue="id_area" placeholder="Seleccione área" filter fluid :loading="cargandoAreas" :disabled="guardando || cargandoAreas || !formulario.id_cliente" /></div>
                 <div><label class="block font-bold mb-2">Nombre del solicitante *</label><InputText v-model="formulario.nombre_solicitante" maxlength="150" fluid :disabled="guardando" /></div>

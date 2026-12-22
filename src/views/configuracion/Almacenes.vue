@@ -7,6 +7,10 @@ import { computed, onMounted, ref } from 'vue';
 const toast = useToast();
 const auth = useAuthStore();
 
+function tieneAccesoNacional() {
+    return Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional');
+}
+
 const almacenes = ref([]);
 const almacen = ref({});
 const almacenDialog = ref(false);
@@ -126,7 +130,7 @@ function onSort(event) {
 // ============================================
 function openNew() {
     almacen.value = {
-        id_regional: null,
+        id_regional: tieneAccesoNacional() ? null : (regionalesDisponibles.value[0]?.id_regional ?? null),
         nombre: '',
         direccion: '',
         estado: 'activo'
@@ -225,7 +229,7 @@ function getEstadoSeverity(estado) {
     <div class="card">
         <Toolbar class="mb-6">
             <template #start>
-                <Button v-if="puedeCrear" label="Nueva agencía" icon="pi pi-plus" class="mr-2" @click="openNew" />
+                <Button v-if="puedeCrear" :disabled="!regionalesDisponibles.length" label="Nueva agencía" icon="pi pi-plus" class="mr-2" @click="openNew" />
             </template>
         </Toolbar>
 
@@ -250,7 +254,7 @@ function getEstadoSeverity(estado) {
                 <div class="flex flex-wrap gap-2 items-center justify-between">
                     <h4 class="m-0">Agencias</h4>
                     <div class="flex flex-wrap gap-2">
-                        <Select v-model="filtroRegional" :options="regionales" optionLabel="nombre" optionValue="id_regional" placeholder="Todas las regionales" showClear @change="reiniciarYCargar" />
+                        <Select v-if="tieneAccesoNacional()" v-model="filtroRegional" :options="regionales" optionLabel="nombre" optionValue="id_regional" placeholder="Todas las regionales" showClear @change="reiniciarYCargar" />
                         <Select v-model="filtroEstado" :options="estados" optionLabel="label" optionValue="value" placeholder="Todos los estados" showClear @change="reiniciarYCargar" />
                         <IconField>
                             <InputIcon>
@@ -291,6 +295,7 @@ function getEstadoSeverity(estado) {
                     <Select
                         id="regional"
                         v-model="almacen.id_regional"
+                        :disabled="esEdicion || (!tieneAccesoNacional() && regionalesDisponibles.length === 1)"
                         :options="regionalesDisponibles"
                         optionLabel="nombre"
                         optionValue="id_regional"

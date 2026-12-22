@@ -3,12 +3,16 @@ import { ClienteService } from '@/service/ClienteService';
 import { useAuthStore } from '@/stores/auth'; // Ajusta si usas otro store
 import { FilterMatchMode } from '@primevue/core/api';
 import { useToast } from 'primevue/usetoast';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 
 import { RegionalService } from '@/service/RegionalService';
 import MultiSelect from 'primevue/multiselect';
 const toast = useToast();
 const auth = useAuthStore(); // Para verificar permisos
+
+function tieneAccesoNacional() {
+    return Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional');
+}
 
 const dt = ref();
 const clientes = ref([]);
@@ -18,6 +22,14 @@ const cliente = ref({});
 const clienteDialog = ref(false);
 const deleteClienteDialog = ref(false);
 const submitted = ref(false);
+const errores = ref({});
+const guardando = ref(false);
+const regionalesActivas = computed(() => regionales.value.filter(r => r.estado === 'activo'));
+const regionalesOpciones = computed(() => regionales.value
+    .filter(r => r.estado === 'activo' || (cliente.value.id_cliente && regionalesOriginales.value.includes(r.id_regional)))
+    .map(r => ({ ...r, nombre: r.estado === 'activo' ? r.nombre : `${r.nombre} (Inactiva)`, deshabilitada: r.estado !== 'activo' })));
+const regionalesOriginales = ref([]);
+const soloNumeros = valor => String(valor ?? '').replace(/[^0-9]/g, '');
 const loading = ref(false);
 const totalRecords = ref(0);
 
@@ -92,7 +104,7 @@ async function cargarRegionales() {
             por_pagina: 100
         });
 
-        regionales.value = response.data ?? [];
+        regionales.value = (response.data ?? []).map(r => ({ ...r, id_regional: Number(r.id_regional) }));
 
     } catch (error) {
         console.error('Error cargando regionales:', error);
@@ -147,7 +159,11 @@ function onSort(event) {
 // ============================================
 // CRUD: Crear / Editar
 // ============================================
-function openNew() {
+async function openNew() {
+    await cargarRegionales();
+    if (!regionalesActivas.value.length) return;
+    errores.value = {};
+    regionalesOriginales.value = [];
     cliente.value = {
         nombre: '',
         nit: '',
@@ -155,7 +171,7 @@ function openNew() {
         telefono: '',
         direccion: '',
         estado: 'activo',
-        regionales: []
+        regionales: tieneAccesoNacional() ? [] : regionalesActivas.value.map(r => Number(r.id_regional))
     };
     submitted.value = false;
     clienteDialog.value = true;
@@ -163,6 +179,8 @@ function openNew() {
 
 async function editCliente(row) {
     try {
+        await cargarRegionales();
+        errores.value = {};
         const response = await ClienteService.getCliente(row.id_cliente);
 
         const datos = response.data;
@@ -174,6 +192,7 @@ async function editCliente(row) {
                 .map(item => Number(item.id_regional))
         };
 
+        regionalesOriginales.value = [...cliente.value.regionales];
         submitted.value = false;
         clienteDialog.value = true;
 
@@ -196,15 +215,16 @@ function hideDialog() {
 async function saveCliente() {
     submitted.value = true;
 
-    // Validaciones frontend
-    if (
-        !cliente.value.nombre?.trim() ||
-        !cliente.value.nit?.trim() ||
-        !cliente.value.regionales?.length
-    ) {
-        return;
-    }
-
+    if (guardando.value) return;
+    errores.value = {};
+    const c = cliente.value;
+    if (!c.nombre?.trim()) errores.value.nombre = ['El nombre es obligatorio'];
+    if (!/^[0-9]+$/.test(String(c.nit ?? ''))) errores.value.nit = ['El NIT debe contener únicamente números'];
+    if (c.telefono && !/^[0-9]+$/.test(String(c.telefono))) errores.value.telefono = ['El teléfono debe contener únicamente números'];
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) errores.value.email = ['El correo no es válido'];
+    if (!c.regionales?.length) errores.value.regionales = ['Debe seleccionar al menos una regional'];
+    if (Object.keys(errores.value).length) return;
+    guardando.value = true;
     try {
         const datos = {
             nombre: cliente.value.nombre,
@@ -213,7 +233,7 @@ async function saveCliente() {
             telefono: cliente.value.telefono,
             direccion: cliente.value.direccion,
             estado: cliente.value.estado,
-            regionales: cliente.value.regionales
+            regionales: [...new Set([...cliente.value.regionales, ...regionalesOriginales.value.filter(id => regionales.value.some(r => r.id_regional === id && r.estado !== 'activo'))])]
         };
 
         if (cliente.value.id_cliente) {
@@ -250,6 +270,7 @@ async function saveCliente() {
 
     } catch (error) {
         if (error.status === 422 && error.errors) {
+            errores.value = error.errors;
             const mensajes = Object.values(error.errors)
                 .flat()
                 .join(', ');
@@ -269,6 +290,8 @@ async function saveCliente() {
                 life: 3000
             });
         }
+    } finally {
+        guardando.value = false;
     }
 }
 
@@ -319,7 +342,7 @@ function puedeEditar() {
     return auth.permisos?.includes('clientes.editar');
 }
 function puedeEliminar() {
-    return auth.permisos?.includes('clientes.eliminar');
+    return Number(auth.idRol) === 1 && auth.tienePermiso('clientes.eliminar');
 }
 
 function obtenerRegionales(cliente) {
@@ -336,6 +359,7 @@ function obtenerRegionales(cliente) {
             <template #start>
                 <Button
                     v-if="puedeCrear()"
+                    :disabled="cargandoRegionales || !regionalesActivas.length"
                     label="Nuevo Cliente"
                     icon="pi pi-plus"
                     severity="primary"
@@ -455,7 +479,7 @@ function obtenerRegionales(cliente) {
                     <label for="nombre" class="block font-bold mb-2">Cliente *</label>
                     <InputText
                         id="nombre"
-                        v-model.trim="cliente.nombre"
+                        v-model.trim="cliente.nombre" maxlength="150"
                         required
                         autofocus
                         :invalid="submitted && !cliente.nombre"
@@ -468,27 +492,32 @@ function obtenerRegionales(cliente) {
                     <label for="nit" class="block font-bold mb-2">NIT *</label>
                     <InputText
                         id="nit"
-                        v-model.trim="cliente.nit"
+                         :modelValue="cliente.nit"
+                        @update:modelValue="cliente.nit = soloNumeros($event)"
+                        inputmode="numeric"
+                        maxlength="100"
                         required
-                        :invalid="submitted && !cliente.nit"
+                        :invalid="!!errores.nit || (submitted && !cliente.nit)"
                         fluid
                     />
-                    <small v-if="submitted && !cliente.nit" class="text-red-500">El NIT es obligatorio</small>
+                    <small v-if="errores.nit" class="text-red-500">{{ errores.nit[0] }}</small>
                 </div>
 
                 <div>
                     <label for="email" class="block font-bold mb-2">Correo electrónico</label>
-                    <InputText id="email" v-model.trim="cliente.email" type="email" fluid />
+                    <InputText id="email" v-model.trim="cliente.email" type="email" maxlength="150" :invalid="!!errores.email" fluid />
+                    <small v-if="errores.email" class="text-red-500">{{ errores.email[0] }}</small>
                 </div>
 
                 <div>
                     <label for="telefono" class="block font-bold mb-2">Teléfono</label>
-                    <InputText id="telefono" v-model.trim="cliente.telefono" fluid />
+                    <InputText id="telefono" :modelValue="cliente.telefono" @update:modelValue="cliente.telefono = soloNumeros($event)" inputmode="numeric" maxlength="30" :invalid="!!errores.telefono" fluid />
+                    <small v-if="errores.telefono" class="text-red-500">{{ errores.telefono[0] }}</small>
                 </div>
 
                 <div>
                     <label for="direccion" class="block font-bold mb-2">Dirección</label>
-                    <InputText id="direccion" v-model.trim="cliente.direccion" fluid />
+                    <InputText id="direccion" v-model.trim="cliente.direccion" maxlength="255" fluid />
                 </div>
 
                 <div>
@@ -499,10 +528,13 @@ function obtenerRegionales(cliente) {
                     <MultiSelect
                         id="regionales"
                         v-model="cliente.regionales"
-                        :options="regionales"
+                        :disabled="!tieneAccesoNacional() || guardando"
+                        :options="regionalesOpciones"
+                        optionDisabled="deshabilitada"
                         optionLabel="nombre"
                         optionValue="id_regional"
                         placeholder="Seleccione una o varias regionales"
+                        :showToggleAll="false"
                         display="chip"
                         filter
                         :loading="cargandoRegionales"
@@ -516,6 +548,7 @@ function obtenerRegionales(cliente) {
                     >
                         Debe seleccionar al menos una regional.
                     </small>
+                    <small v-if="errores.regionales" class="text-red-500">{{ errores.regionales[0] }}</small>
                 </div>
 
                 <div>
@@ -534,7 +567,7 @@ function obtenerRegionales(cliente) {
 
             <template #footer>
                 <Button label="Cancelar" icon="pi pi-times" text @click="hideDialog" />
-                <Button label="Guardar" icon="pi pi-check" @click="saveCliente" />
+                <Button label="Guardar" icon="pi pi-check" :loading="guardando" @click="saveCliente" />
             </template>
         </Dialog>
 

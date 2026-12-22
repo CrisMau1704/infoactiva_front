@@ -8,6 +8,10 @@ import { onMounted, ref } from 'vue';
 const toast = useToast();
 const auth = useAuthStore(); 
 
+function tieneAccesoNacional() {
+    return Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional');
+}
+
 const dt = ref();
 const regionales = ref([]);
 const regional = ref({});
@@ -240,13 +244,13 @@ function getEstadoSeverity(estado) {
 }
 
 function puedeCrear() {
-    return auth.permisos?.includes('regionales.crear');
+    return tieneAccesoNacional() && auth.tienePermiso('regionales.crear');
 }
 function puedeEditar() {
     return auth.permisos?.includes('regionales.editar');
 }
 function puedeEliminar() {
-    return auth.permisos?.includes('regionales.eliminar');
+    return Number(auth.idRol) === 1 && auth.tienePermiso('regionales.eliminar');
 }
 </script>
 
