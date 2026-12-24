@@ -5,6 +5,9 @@ import { BrowserMultiFormatReader } from '@zxing/browser';
 import { useToast } from 'primevue/usetoast';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
+import ExcelJS from 'exceljs';
+
+const exportando = ref(false);
 const auth = useAuthStore();
 const toast = useToast();
 const guias = ref([]);
@@ -23,6 +26,7 @@ const detalleVisible = ref(false);
 const detalle = ref(null);
 const video = ref(null);
 const camara = ref(false);
+const buscarCaja = ref('');
 let controles = null;
 let sesion = 0;
 let sesionCamara = 0;
@@ -43,15 +47,161 @@ async function cargarGuias() {
     const actual = ++solicitudGuias;
     loading.value = true;
     try {
-        const data = await GuiaIngresoService.getGuiasIngreso({ page: pagina.value, por_pagina: porPagina.value, buscar: buscar.value.trim() });
+        const data = await GuiaIngresoService.getGuiasIngreso({ page: pagina.value, por_pagina: porPagina.value, buscar: buscar.value.trim(),codigo_caja: buscarCaja.value.trim() });
         if (actual !== solicitudGuias) return;
         guias.value = data.data;
         totalRecords.value = data.meta.total;
     } catch (error) { if (actual === solicitudGuias) aviso(error); }
     finally { if (actual === solicitudGuias) loading.value = false; }
 }
+
 function onPage(event) { pagina.value = event.page + 1; porPagina.value = event.rows; cargarGuias(); }
 function buscarGuias() { pagina.value = 1; cargarGuias(); }
+
+async function exportarExcel() {
+
+    exportando.value = true;
+
+    try {
+
+        const registros = [];
+        let page = 1;
+        let ultimaPagina = 1;
+
+        const filtros = {
+    buscar: buscar.value.trim(),
+    codigo_caja: buscarCaja.value.trim()
+};
+        // Obtener todas las guías de ingreso
+        do {
+
+            const data = await GuiaIngresoService.getGuiasIngreso({
+                ...filtros,
+                page: page,
+                por_pagina: 100
+            });
+
+            registros.push(...data.data);
+
+            ultimaPagina = data.meta.last_page;
+            page++;
+
+        } while (page <= ultimaPagina);
+
+        const libro = new ExcelJS.Workbook();
+
+        const hoja = libro.addWorksheet('Guías de ingreso');
+
+        // Definir columnas
+        hoja.columns = [
+            { header: 'N.º ingreso', key: 'guia_ingreso', width: 14 },
+            { header: 'N.º salida', key: 'guia_salida', width: 16 },
+            { header: 'Cliente', key: 'cliente', width: 45 },
+            { header: 'Área', key: 'area', width: 25 },
+            { header: 'Regional', key: 'regional', width: 22 },
+            { header: 'Desde', key: 'desde', width: 18 },
+            { header: 'Hasta', key: 'hasta', width: 18 },
+            { header: 'Recogidas', key: 'recogidas', width: 14 },
+            { header: 'Recibidas', key: 'recibidas', width: 14 },
+            { header: 'Fecha de recojo', key: 'fecha', width: 22 },
+            { header: 'Estado', key: 'estado', width: 18 }
+        ];
+
+        registros.forEach(g => {
+
+            const rangos = g.rangos || [];
+
+            const fila = hoja.addRow({
+                guia_ingreso: g.id_guia_ingreso,
+                guia_salida: g.guias_salida,
+                cliente: g.nombre_cliente,
+                area: g.nombre_area,
+                regional: g.nombre_regional,
+
+                desde: rangos
+                    .map(r => r.desde)
+                    .join('\n'),
+
+                hasta: rangos
+                    .map(r => r.hasta)
+                    .join('\n'),
+
+                recogidas: g.cantidad_recogida,
+                recibidas: g.cantidad_recibida,
+                fecha: fecha(g.fecha_recojo),
+                estado: g.estado
+            });
+
+            fila.alignment = {
+                vertical: 'middle',
+                wrapText: true
+            };
+
+            fila.height = Math.min(
+                409,
+                Math.max(20, rangos.length * 16)
+            );
+        });
+
+        // Diseño del encabezado
+        hoja.getRow(1).font = {
+            bold: true,
+            color: { argb: 'FFFFFFFF' }
+        };
+
+        hoja.getRow(1).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FF163340' }
+        };
+
+        hoja.getRow(1).height = 25;
+
+        // Filtros en Excel
+        hoja.autoFilter = 'A1:K1';
+
+        // Mantener encabezado fijo
+        hoja.views = [
+            { state: 'frozen', ySplit: 1 }
+        ];
+
+        // Generar archivo Excel
+        const buffer = await libro.xlsx.writeBuffer();
+
+        const blob = new Blob([buffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+
+        enlace.href = url;
+        enlace.download = 'Guias_Ingreso_INFOACTIVA.xlsx';
+
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+
+        URL.revokeObjectURL(url);
+
+        toast.add({
+            severity: 'success',
+            summary: 'Exportación exitosa',
+            detail: `Se exportaron ${registros.length} guías de ingreso.`,
+            life: 3000
+        });
+
+    } catch (error) {
+
+        aviso(error);
+
+    } finally {
+
+        exportando.value = false;
+    }
+}
+
+
 function abrirRegistro() {
     sesion++;
     cajas.value = [];
@@ -62,22 +212,68 @@ function abrirRegistro() {
 }
 async function agregarCaja(valor = codigo.value) {
     const texto = String(valor || '').trim().toUpperCase();
+
     if (!texto || consultando.value || guardando.value || !dialogVisible.value) return;
-    if (cajas.value.length >= 1000) { aviso(new Error('Máximo de 1000 cajas por guía.')); return; }
-    if (cajas.value.some(c => c.codigo === texto)) { aviso(new Error('La caja ya está en la lista.')); return; }
+
+    // Separar el código de caja del ID del cliente
+    const coincidencia = texto.match(/^([A-Z]+-\d{6})(?:-([1-9]\d*))?$/);
+
+    if (!coincidencia) {
+        aviso(new Error('El código de caja no es válido.'));
+        return;
+    }
+
+    const codigoCaja = coincidencia[1];
+    const idClienteEtiqueta = coincidencia[2];
+
+    if (cajas.value.length >= 1000) {
+        aviso(new Error('Máximo de 1000 cajas por guía.'));
+        return;
+    }
+
+    if (cajas.value.some(c => c.codigo === codigoCaja)) {
+        aviso(new Error('La caja ya está en la lista.'));
+        return;
+    }
+
     const actual = sesion;
     consultando.value = true;
+
     try {
-        const { data: caja } = await GuiaIngresoService.buscarCaja(texto);
+        const { data: caja } = await GuiaIngresoService.buscarCaja(codigoCaja);
+
         if (actual !== sesion) return;
-        if (!caja?.id_caja) throw new Error('No se recibió una caja válida.');
-        if (cajas.value.some(c => c.id_caja === caja.id_caja)) throw new Error('La caja ya está en la lista.');
-        if (primera.value && ['id_cliente','id_area','id_regional'].some(k => Number(primera.value[k]) !== Number(caja[k]))) throw new Error('La caja pertenece a otro cliente, área o regional.');
+
+        if (!caja?.id_caja) {
+            throw new Error('No se recibió una caja válida.');
+        }
+
+        // Verificar el ID del cliente de la etiqueta
+        if (idClienteEtiqueta &&
+            String(caja.id_cliente) !== idClienteEtiqueta) {
+            throw new Error('El código no corresponde al cliente asignado.');
+        }
+
+        if (cajas.value.some(c => c.id_caja === caja.id_caja)) {
+            throw new Error('La caja ya está en la lista.');
+        }
+
+        if (primera.value && ['id_cliente', 'id_area', 'id_regional'].some(
+            k => Number(primera.value[k]) !== Number(caja[k])
+        )) {
+            throw new Error('La caja pertenece a otro cliente, área o regional.');
+        }
+
         if (actual !== sesion) return;
+
         cajas.value.push(caja);
         codigo.value = '';
-    } catch (error) { if (actual === sesion) aviso(error); }
-    finally { if (actual === sesion) consultando.value = false; }
+
+    } catch (error) {
+        if (actual === sesion) aviso(error);
+    } finally {
+        if (actual === sesion) consultando.value = false;
+    }
 }
 function quitarCaja(id) {
     cajas.value = cajas.value.filter(c => c.id_caja !== id);
@@ -121,7 +317,9 @@ async function guardarGuia() {
         toast.add({ severity: 'success', summary: 'Guía registrada', detail: data.message, life: 4000 });
     } catch (error) { aviso(error); return; }
     finally { guardando.value = false; }
-    buscar.value = ''; pagina.value = 1;
+    buscar.value = '';
+buscarCaja.value = '';
+pagina.value = 1;
     await cargarGuias();
     if (id) await verGuia(id);
 }
@@ -141,16 +339,45 @@ async function verGuia(id) {
     } catch (error) { if (actual === solicitudDetalle) aviso(error); }
 }
 const rangos = computed(() => {
-    const lista = [...(detalle.value?.detalles || [])].sort((a,b) => a.caja.codigo.localeCompare(b.caja.codigo, undefined, { numeric: true }));
+    const lista = [...(detalle.value?.detalles || [])]
+        .sort((a, b) =>
+            Number(a.id_guia_salida) - Number(b.id_guia_salida) ||
+            a.caja.codigo.localeCompare(b.caja.codigo, undefined, {
+                numeric: true
+            })
+        );
+
     const resultado = [];
+
     for (const d of lista) {
         const codigo = d.caja.codigo;
+        const idGuiaSalida = d.id_guia_salida;
         const ultimo = resultado.at(-1);
+
         const a = ultimo?.hasta.match(/^(.*?)(\d+)$/);
         const b = codigo.match(/^(.*?)(\d+)$/);
-        if (a && b && a[1] === b[1] && a[2].length === b[2].length && Number(b[2]) === Number(a[2])+1) { ultimo.hasta = codigo; ultimo.cantidad++; }
-        else resultado.push({ desde: codigo, hasta: codigo, cantidad: 1 });
+
+        if (
+            ultimo &&
+            idGuiaSalida != null &&
+            ultimo.id_guia_salida === idGuiaSalida &&
+            a && b &&
+            a[1] === b[1] &&
+            a[2].length === b[2].length &&
+            Number(b[2]) === Number(a[2]) + 1
+        ) {
+            ultimo.hasta = codigo;
+            ultimo.cantidad++;
+        } else {
+            resultado.push({
+                id_guia_salida: idGuiaSalida,
+                desde: codigo,
+                hasta: codigo,
+                cantidad: 1
+            });
+        }
     }
+
     return resultado;
 });
 function escapeHtml(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]); }
@@ -189,11 +416,66 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
     <div class="card">
         <Toolbar class="mb-6">
             <template #start><Button v-if="puedeCrear" label="Nueva guía de ingreso" icon="pi pi-plus" @click="abrirRegistro" /></template>
+             <template #end>
+        <Button
+            label="Exportar Excel"
+            icon="pi pi-file-excel"
+            severity="success"
+            :loading="exportando"
+            @click="exportarExcel"
+        />
+    </template>
             
         </Toolbar>
         <DataTable :value="guias" dataKey="id_guia_ingreso" :loading="loading" lazy paginator :rows="porPagina" :first="(pagina-1)*porPagina" :totalRecords="totalRecords" :rowsPerPageOptions="[10,25,50]" @page="onPage">
-            <template #header><div class="flex flex-wrap gap-3 justify-between items-center"><h4 class="m-0">Guías de ingreso de almacén</h4><div class="flex gap-2"><InputText v-model="buscar" placeholder="Buscar guía..." @keyup.enter="buscarGuias" /><Button icon="pi pi-search" @click="buscarGuias" /></div></div></template>
-            <Column field="id_guia_ingreso" header="N.º guía" /><Column field="nombre_cliente" header="Cliente" /><Column field="nombre_area" header="Área" /><Column field="nombre_regional" header="Regional" /><Column field="cantidad_recogida" header="Recogidas" /><Column field="cantidad_recibida" header="Recibidas" />
+           <template #header>
+            <div class="flex flex-wrap gap-3 justify-between items-center">
+
+                <h4 class="m-0">Guías de ingreso de almacén</h4>
+
+                <div class="flex flex-wrap gap-2">
+
+                    <InputText
+                        v-model="buscar"
+                        placeholder="Buscar guía o cliente..."
+                        @keyup.enter="buscarGuias"
+                    />
+
+                    <InputText
+                        v-model="buscarCaja"
+                        placeholder="Buscar código de caja..."
+                        @keyup.enter="buscarGuias"
+                    />
+
+                    <Button
+                        icon="pi pi-search"
+                        @click="buscarGuias"
+                    />
+
+                </div>
+            </div>
+        </template>
+            <Column field="id_guia_ingreso" header="N.º ingreso" />
+            <Column field="guias_salida" header="Nro. guía salida" />
+            <Column field="nombre_cliente" header="Cliente" />
+            <Column field="nombre_area" header="Área" />
+            <Column field="nombre_regional" header="Regional" />
+            <Column header="Desde">
+    <template #body="{ data }">
+        <div v-for="(rango, i) in data.rangos" :key="i">
+            {{ rango.desde }}
+        </div>
+    </template>
+</Column>
+
+<Column header="Hasta">
+    <template #body="{ data }">
+        <div v-for="(rango, i) in data.rangos" :key="i">
+            {{ rango.hasta }}
+        </div>
+    </template>
+</Column>
+            <Column field="cantidad_recibida" header="Recibidas" />
             <Column header="Fecha"><template #body="{data}">{{ fecha(data.fecha_recojo) }}</template></Column>
             <Column header="Estado"><template #body="{data}"><Tag :value="data.estado" :severity="severity(data.estado)" /></template></Column>
             <Column header="Acciones"><template #body="{data}"><Button icon="pi pi-eye" label="Ver / imprimir" text @click="verGuia(data.id_guia_ingreso)" /></template></Column>
@@ -204,11 +486,16 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
             <video v-if="camara" ref="video" autoplay muted playsinline style="width:100%;max-height:260px;background:#000" />
             <div v-if="primera" class="p-3 border border-surface rounded-border mb-4"><p><b>Cliente:</b> {{ primera.nombre_cliente }}</p><p><b>Área:</b> {{ primera.nombre_area }}</p><p><b>Regional:</b> {{ primera.nombre_regional }}</p><p><b>Almacén:</b> {{ primera.nombre_almacen }}</p><p><b>Responsable:</b> {{ primera.nombre_responsable }}</p></div>
             <DataTable :value="cajas" dataKey="id_caja" paginator :rows="5" class="mb-4">
-                <Column field="codigo" header="Código" /><Column field="id_guia_salida" header="Guía salida" />
+                <Column header="Código de caja">
+    <template #body="{ data }">
+        {{ data.codigo }}-{{ data.id_cliente }}
+    </template>
+</Column><Column field="id_guia_salida" header="Guía salida" />
                 <Column><template #body="{data}"><Button icon="pi pi-trash" severity="danger" text :disabled="guardando || consultando" @click="quitarCaja(data.id_caja)" /></template></Column>
                 <template #empty>Escanee o ingrese el código de una caja.</template>
             </DataTable>
             <p class="font-bold">Total de cajas recogidas: {{ cajas.length }}</p>
+            
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div><label class="block font-bold mb-2">Persona que entrega (cliente) *</label><InputText v-model="formulario.nombre_entrega_cliente" maxlength="150" fluid :disabled="guardando" /></div>
                 <div class="md:col-span-2"><label class="block font-bold mb-2">Observaciones</label><Textarea v-model="formulario.observaciones" maxlength="2000" rows="3" fluid :disabled="guardando" /></div>
@@ -218,7 +505,12 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
         </Dialog>
         <Dialog v-model:visible="detalleVisible" modal header="Detalle de guía de ingreso" :style="{width:'850px',maxWidth:'95vw'}">
             <div v-if="detalle"><h4>Guía N.º {{ detalle.id_guia_ingreso }}</h4><p>Cliente: {{ detalle.cliente?.nombre }}</p><p>Área: {{ detalle.area?.nombre }}</p><p>Regional: {{ detalle.regional?.nombre }}</p><p>Almacén: {{ detalle.almacen?.nombre }}</p><p>Responsable: {{ detalle.nombre_responsable }}</p><p>Persona que entrega: {{ detalle.nombre_entrega_cliente }}</p><p>Recojo: {{ fecha(detalle.fecha_recojo) }}</p><p>Estado: {{ detalle.estado }}</p>
-                <DataTable :value="rangos"><Column field="cantidad" header="Cantidad" /><Column field="desde" header="Desde" /><Column field="hasta" header="Hasta" /></DataTable>
+                <DataTable :value="rangos">
+    <Column field="id_guia_salida" header="Nro. guía salida" />
+    <Column field="cantidad" header="Cantidad" />
+    <Column field="desde" header="Desde" />
+    <Column field="hasta" header="Hasta" />
+</DataTable>
                 <p class="font-bold mt-4">Total recogido: {{ detalle.cantidad_recogida }} cajas</p><p>Observaciones: {{ detalle.observaciones || '—' }}</p><Button label="Imprimir guía" icon="pi pi-print" @click="imprimirGuia" />
             </div>
         </Dialog>

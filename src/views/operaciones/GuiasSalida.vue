@@ -8,7 +8,10 @@ import JsBarcode from 'jsbarcode';
 import { useToast } from 'primevue/usetoast';
 import { computed, onMounted, ref } from 'vue';
 
+import ExcelJS from 'exceljs';
+
 const auth = useAuthStore();
+
 const accesoNacional = computed(() => Number(auth.idRol) === 1 || auth.tienePermiso('regionales.acceso_nacional'));
 const toast = useToast();
 const guias = ref([]);
@@ -34,6 +37,7 @@ const tipos = [
     { label: 'Cartón', value: 'CARTON' },
     { label: 'Metálica', value: 'METALICA' }
 ];
+const exportando = ref(false);
 const loading = ref(false);
 const stockDisponible = ref(null);
 const cargandoStock = ref(false);
@@ -71,6 +75,119 @@ async function cargarGuias() {
         if (actual === solicitudGuias) aviso(error);
     } finally {
         if (actual === solicitudGuias) loading.value = false;
+    }
+}
+
+async function exportarExcel() {
+
+    exportando.value = true;
+
+    try {
+        const registros = [];
+        let page = 1;
+        let ultimaPagina = 1;
+
+        const filtros = {
+            buscar: buscar.value.trim(),
+            id_regional: filtroRegional.value
+        };
+
+        // Obtener todos los registros de la API
+        do {
+            const data = await GuiaSalidaService.getGuiasSalida({
+                ...filtros,
+                page: page,
+                por_pagina: 100
+            });
+
+            registros.push(...data.data);
+
+            ultimaPagina = data.meta.last_page;
+            page++;
+
+        } while (page <= ultimaPagina);
+
+        const libro = new ExcelJS.Workbook();
+
+        const hoja = libro.addWorksheet('Guías de salida');
+
+        // Columnas del Excel
+        hoja.columns = [
+            { header: 'N.º guía', key: 'guia', width: 12 },
+            { header: 'Cliente', key: 'cliente', width: 45 },
+            { header: 'Regional', key: 'regional', width: 22 },
+            { header: 'Desde', key: 'desde', width: 18 },
+            { header: 'Hasta', key: 'hasta', width: 18 },
+            { header: 'Cantidad', key: 'cantidad', width: 12 },
+            { header: 'Fecha creación', key: 'fecha', width: 18 },
+            { header: 'Estado', key: 'estado', width: 18 }
+        ];
+
+        registros.forEach(g => {
+
+            hoja.addRow({
+                guia: g.id_guia_salida,
+                cliente: g.nombre_cliente || g.cliente?.nombre || g.id_cliente,
+                regional: g.nombre_regional || g.regional?.nombre || g.id_regional,
+                desde: g.rango_desde,
+                hasta: g.rango_hasta,
+                cantidad: g.cantidad_cajas,
+                fecha: fecha(g.fecha_creacion),
+                estado: g.estado
+            });
+
+        });
+
+        // Diseño del encabezado
+        hoja.getRow(1).font = {
+            bold: true,
+            color: { argb: 'FFFFFFFF' }
+        };
+
+        hoja.getRow(1).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FF163340' }
+        };
+
+        hoja.getRow(1).height = 25;
+
+        hoja.autoFilter = 'A1:H1';
+
+        hoja.views = [
+            { state: 'frozen', ySplit: 1 }
+        ];
+
+        // Descargar archivo
+        const buffer = await libro.xlsx.writeBuffer();
+
+        const blob = new Blob([buffer], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+
+        enlace.href = url;
+        enlace.download = 'Guias_Salida_INFOACTIVA.xlsx';
+
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+
+        URL.revokeObjectURL(url);
+
+        toast.add({
+            severity: 'success',
+            summary: 'Exportación exitosa',
+            detail: `Se exportaron ${registros.length} guías de salida.`,
+            life: 3000
+        });
+
+    } catch (error) {
+        aviso(error);
+    } finally {
+        exportando.value = false;
     }
 }
 
@@ -179,8 +296,11 @@ async function guardarGuia() {
     if (!puedeRegistrar.value) return;
     guardando.value = true;
     const f = { ...formulario.value, cantidad_cajas: Number(formulario.value.cantidad_cajas) };
-    f.fecha_solicitud = f.fecha_solicitud.replace('T', ' ') + ':00';
-    f.fecha_entrega_programada = f.fecha_entrega_programada ? f.fecha_entrega_programada.replace('T', ' ') + ':00' : null;
+    f.fecha_solicitud = f.fecha_solicitud + ' 00:00:00';
+
+    f.fecha_entrega_programada = f.fecha_entrega_programada
+        ? f.fecha_entrega_programada + ' 00:00:00'
+        : null;
     let id;
     try {
         const data = await GuiaSalidaService.createGuiaSalida(f);
@@ -211,8 +331,11 @@ function buscarGuias() {
     cargarGuias();
 }
 function fecha(valor) {
-    if (!valor || Number.isNaN(new Date(valor).getTime())) return '—';
-    return new Date(valor).toLocaleString('es-BO', { timeZone: 'America/La_Paz', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    if (!valor) return '—';
+
+    const [anio, mes, dia] = String(valor).substring(0, 10).split('-');
+
+    return `${dia}/${mes}/${anio}`;
 }
 function severity(estado) { return ({ generada: 'info', entregada: 'warn', firmada: 'success', anulada: 'danger' })[String(estado).toLowerCase()] || 'secondary'; }
 async function verGuia(id) {
@@ -293,11 +416,12 @@ function imprimirGuia() {
     const fechaHora = (nombre, valor) => campo(nombre, valor ? fecha(valor) : '');
     const contenido = `<header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE SALIDA DE ALMACÉN</h2><strong>N.º ${e(String(g.id_guia_salida).padStart(6, '0'))}</strong></header>
         <div class="datos">
-        ${campo('Cliente', g.cliente?.nombre || g.id_cliente)}${campo('Área', g.area?.nombre || g.id_area)}
+        ${campo('Cliente', `${g.cliente?.nombre || '—'} (${g.id_cliente})`)}
+        ${campo('Área', g.area?.nombre || '—')}
         ${campo('Nombre del solicitante', g.nombre_solicitante)}${campo('Cargo', g.cargo_solicitante)}
         ${campo('Dirección de entrega', g.direccion_entrega)}${campo('Regional', g.regional?.nombre || g.id_regional)}
         ${fechaHora('Fecha y hora de solicitud', g.fecha_solicitud)}${fechaHora('Entrega programada', g.fecha_entrega_programada)}
-        ${fechaHora('Fecha y hora de entrega', g.fecha_entrega)}${fechaHora('Generación', g.fecha_generacion)}
+        ${fechaHora('Fecha y hora de entrega', g.fecha_entrega)}${fechaHora('Generación', g.fecha_creacion)}
         </div>
         <table><thead><tr><th colspan="5" class="banda">DESCRIPCIÓN DEL MATERIAL ENTREGADO</th></tr><tr><th rowspan="2">N.º</th><th rowspan="2">Cantidad</th><th colspan="2">RANGOS</th><th rowspan="2">OBSERVACIONES</th></tr><tr><th>DESDE</th><th>HASTA</th></tr></thead><tbody>${filas}</tbody></table>
         <p class="total">Total: ${e(g.cantidad_cajas)} cajas</p><p class="obs">Observaciones: ${e(g.observaciones)}</p>
@@ -324,7 +448,7 @@ function imprimirEtiquetas(lista = codigos.value) {
                 <section class="etiqueta">
                     <b>INFOACTIVA</b>
                     ${new XMLSerializer().serializeToString(svg)}
-                    <strong>${escapeHtml(codigo)}</strong>
+                    <strong>${escapeHtml(codigo)}-${escapeHtml(detalle.value.id_cliente)}</strong>
                 </section>
             `;
 
@@ -397,6 +521,15 @@ onMounted(() => {
     <div class="card">
         <Toolbar class="mb-6">
             <template #start><Button v-if="puedeCrear" label="Nueva guía de salida" icon="pi pi-plus" @click="abrirRegistro" /></template>
+            <template #end>
+        <Button
+            label="Exportar Excel"
+            icon="pi pi-file-excel"
+            severity="success"
+            :loading="exportando"
+            @click="exportarExcel"
+        />
+    </template>
             
         </Toolbar>
         <DataTable :value="guias" dataKey="id_guia_salida" :loading="loading" lazy paginator :rows="porPagina" :first="(pagina-1)*porPagina" :totalRecords="totalRecords" :rowsPerPageOptions="[10,25,50]" @page="onPage">
@@ -405,14 +538,14 @@ onMounted(() => {
                     <h4 class="m-0">Guías de salida de almacén</h4>
                     <div class="flex flex-wrap gap-2">
                         <Select
-    v-if="accesoNacional && puedeVerRegionales"
-    v-model="filtroRegional"
-    :options="regionalesActivas"
-    optionLabel="nombre"
-    optionValue="id_regional"
-    placeholder="Todas las regionales"
-    showClear
-    @change="buscarGuias"
+                            v-if="accesoNacional && puedeVerRegionales"
+                            v-model="filtroRegional"
+                            :options="regionalesActivas"
+                            optionLabel="nombre"
+                            optionValue="id_regional"
+                            placeholder="Todas las regionales"
+                            showClear
+                            @change="buscarGuias"
 />
                         <InputText v-model="buscar" placeholder="Buscar guía..." @keyup.enter="buscarGuias" />
                         <Button icon="pi pi-search" @click="buscarGuias" />
@@ -425,7 +558,7 @@ onMounted(() => {
             <Column field="rango_desde" header="Desde" />
             <Column field="rango_hasta" header="Hasta" />
             <Column field="cantidad_cajas" header="Cantidad" />
-            <Column header="Fecha"><template #body="{data}">{{ fecha(data.fecha_generacion) }}</template></Column>
+            <Column header="Fecha creación"><template #body="{data}">{{ fecha(data.fecha_creacion) }}</template></Column>
             <Column header="Estado"><template #body="{data}"><Tag :value="data.estado" :severity="severity(data.estado)" /></template></Column>
             <Column header="Acciones"><template #body="{data}"><Button icon="pi pi-eye" label="Ver / imprimir" text @click="verGuia(data.id_guia_salida)" /></template></Column>
             <template #empty>No se encontraron guías de salida.</template>
@@ -438,8 +571,8 @@ onMounted(() => {
                 <div><label class="block font-bold mb-2">Nombre del solicitante *</label><InputText v-model="formulario.nombre_solicitante" maxlength="150" fluid :disabled="guardando" /></div>
                 <div><label class="block font-bold mb-2">Cargo del solicitante</label><InputText v-model="formulario.cargo_solicitante" maxlength="100" fluid :disabled="guardando" /></div>
                 <div class="md:col-span-2"><label class="block font-bold mb-2">Dirección de entrega *</label><InputText v-model="formulario.direccion_entrega" maxlength="255" fluid :disabled="guardando" /></div>
-                <div><label class="block font-bold mb-2">Fecha y hora de solicitud *</label><input type="datetime-local" v-model="formulario.fecha_solicitud" class="p-inputtext p-component w-full" :disabled="guardando" /></div>
-                <div><label class="block font-bold mb-2">Fecha y hora programada de entrega</label><input type="datetime-local" v-model="formulario.fecha_entrega_programada" class="p-inputtext p-component w-full" :disabled="guardando" /></div>
+                <div><label class="block font-bold mb-2">Fecha y hora de solicitud *</label><input type="date" v-model="formulario.fecha_solicitud" class="p-inputtext p-component w-full" :disabled="guardando" /></div>
+                <div><label class="block font-bold mb-2">Fecha y hora programada de entrega</label><input type="date" v-model="formulario.fecha_entrega_programada" class="p-inputtext p-component w-full" :disabled="guardando" /></div>
                 <div><label class="block font-bold mb-2">Persona que entrega*</label><InputText v-model="formulario.nombre_responsable_entrega" maxlength="150" fluid :disabled="guardando" /></div>
                 <div><label class="block font-bold mb-2">Tipo de caja *</label><Select v-model="formulario.tipo" :options="tipos" optionLabel="label" optionValue="value" fluid :disabled="guardando" @change="cargarStock" /></div>
                 <div><label class="block font-bold mb-2">Cantidad de cajas *</label><InputNumber v-model="formulario.cantidad_cajas" :min="1" :max="Math.max(1, Math.min(1000, stockDisponible ?? 1000))" :useGrouping="false" showButtons fluid :disabled="guardando" /></div>
@@ -468,7 +601,7 @@ onMounted(() => {
                 <p>Cargo: {{ detalle.cargo_solicitante || '—' }}</p>
                 <p>Dirección: {{ detalle.direccion_entrega || '—' }}</p>
                 <p>Solicitud: {{ fecha(detalle.fecha_solicitud) }}</p>
-                <p>Generación: {{ fecha(detalle.fecha_generacion) }}</p>
+                <p>Generación: {{ fecha(detalle.fecha_creacion) }}</p>
                 <p>Entrega programada: {{ fecha(detalle.fecha_entrega_programada) }}</p>
                 <p>Entrega efectiva: {{ fecha(detalle.fecha_entrega) }}</p>
                 <p>Responsable de entrega: {{ detalle.nombre_responsable_entrega || '—' }}</p>
@@ -477,7 +610,11 @@ onMounted(() => {
                 <p class="font-bold mt-4">Total: {{ codigos.length }} cajas</p>
                 <p>Observaciones: {{ detalle.observaciones || '—' }}</p>
                 <div class="flex flex-wrap gap-2 mt-4"><Button label="Imprimir guía" icon="pi pi-print" @click="imprimirGuia" /><Button :label="`Imprimir ${codigos.length} etiquetas`" icon="pi pi-barcode" outlined :disabled="String(detalle.estado).toLowerCase()==='anulada'" @click="imprimirEtiquetas()" /></div>
-                <DataTable :value="codigos.map(codigo => ({codigo}))" paginator :rows="10" class="mt-4"><Column field="codigo" header="Código de caja" /><Column header="Etiqueta"><template #body="{data}"><Button icon="pi pi-print" text label="Reimprimir" :disabled="String(detalle.estado).toLowerCase()==='anulada'" @click="imprimirEtiquetas([data.codigo])" /></template></Column></DataTable>
+                <DataTable :value="codigos.map(codigo => ({codigo}))" paginator :rows="10" class="mt-4"><Column header="Código de caja">
+    <template #body="{ data }">
+        {{ data.codigo }}-{{ detalle.id_cliente }}
+    </template>
+</Column><Column header="Etiqueta"><template #body="{data}"><Button icon="pi pi-print" text label="Reimprimir" :disabled="String(detalle.estado).toLowerCase()==='anulada'" @click="imprimirEtiquetas([data.codigo])" /></template></Column></DataTable>
             </div>
         </Dialog>
     </div>
