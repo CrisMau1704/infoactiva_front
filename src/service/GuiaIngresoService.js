@@ -19,5 +19,13 @@ export const GuiaIngresoService = {
             method: 'POST',
             body: data
         });
-    }
+    },
+      
+    verificarRecepcion(id, data) {
+        return apiRequest(`/guias-ingreso/${id}/verificar`, {
+            method: 'PUT',
+            body: data,
+        });
+    },
+        
 };

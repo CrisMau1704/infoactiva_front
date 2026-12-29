@@ -70,6 +70,14 @@ const router = createRouter({
                         permiso: 'guias_ingreso.ver'
                     }
                 },
+                {
+                    path: '/operaciones/ubicaciones',
+                    name: 'ubicaciones',
+                    component: () => import('@/views/operaciones/Ubicaciones.vue'),
+                    meta: {
+                        permiso: 'ubicaciones.ver'
+                    }
+                },
                 // --- Clientes ---
                 {
                     path: '/clientes/clientes',

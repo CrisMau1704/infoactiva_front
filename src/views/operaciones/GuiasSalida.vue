@@ -337,7 +337,7 @@ function fecha(valor) {
 
     return `${dia}/${mes}/${anio}`;
 }
-function severity(estado) { return ({ generada: 'info', entregada: 'warn', firmada: 'success', anulada: 'danger' })[String(estado).toLowerCase()] || 'secondary'; }
+function severity(estado) { return ({ GENERADA: 'info', entregada: 'warn', firmada: 'success', anulada: 'danger' })[String(estado).toLowerCase()] || 'secondary'; }
 async function verGuia(id) {
     const actual = ++solicitudDetalle;
     try {

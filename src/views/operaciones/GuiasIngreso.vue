@@ -24,6 +24,10 @@ const consultando = ref(false);
 const dialogVisible = ref(false);
 const detalleVisible = ref(false);
 const detalle = ref(null);
+const verificacionVisible = ref(false);
+const guiaVerificar = ref(null);
+const cantidadRecibida = ref(null);
+const verificando = ref(false);
 const video = ref(null);
 const camara = ref(false);
 const buscarCaja = ref('');
@@ -323,12 +327,76 @@ pagina.value = 1;
     await cargarGuias();
     if (id) await verGuia(id);
 }
+
+function abrirVerificacion(data) {
+    guiaVerificar.value = data;
+    cantidadRecibida.value = null;
+    verificacionVisible.value = true;
+}
+
+async function confirmarRecepcion() {
+
+    if (!auth.tienePermiso('guias_ingreso.verificar')) return;
+
+    if (verificando.value || !guiaVerificar.value) return;
+
+    if (
+        cantidadRecibida.value === null ||
+        Number(cantidadRecibida.value) !== Number(guiaVerificar.value.cantidad_recogida)
+    ) {
+        toast.add({
+            severity: 'warn',
+            summary: 'Cantidad incorrecta',
+            detail: 'La cantidad recibida no coincide con la cantidad recogida.',
+            life: 4000,
+        });
+
+        return;
+    }
+
+    verificando.value = true;
+
+    try {
+        const respuesta = await GuiaIngresoService.verificarRecepcion(
+            guiaVerificar.value.id_guia_ingreso,
+            {
+                cantidad_recibida: cantidadRecibida.value,
+            }
+        );
+
+        toast.add({
+            severity: 'success',
+            summary: 'Recepción confirmada',
+            detail: respuesta.message,
+            life: 4000,
+        });
+
+        verificacionVisible.value = false;
+
+        await cargarGuias();
+
+    } catch (error) {
+        aviso(error);
+    } finally {
+        verificando.value = false;
+    }
+}
+
 function fecha(valor) {
     if (!valor) return '—';
     const d = new Date(String(valor).replace(' ', 'T'));
     return Number.isNaN(d.getTime()) ? String(valor) : d.toLocaleString('es-BO', { timeZone: 'America/La_Paz', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }
-function severity(estado) { return ({ GENERADA: 'info', CONFIRMADA: 'success', ANULADA: 'danger' })[String(estado).toUpperCase()] || 'secondary'; }
+function severity(estado) {
+    return ({
+        GENERADA: 'info',
+        RECIBIDA: 'success',
+        CONFIRMADA: 'success',
+        VERIFICADA: 'success',
+        ANULADA: 'danger',
+    })[String(estado).toUpperCase()] || 'secondary';
+}
+
 async function verGuia(id) {
     const actual = ++solicitudDetalle;
     try {
@@ -478,7 +546,28 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
             <Column field="cantidad_recibida" header="Recibidas" />
             <Column header="Fecha"><template #body="{data}">{{ fecha(data.fecha_recojo) }}</template></Column>
             <Column header="Estado"><template #body="{data}"><Tag :value="data.estado" :severity="severity(data.estado)" /></template></Column>
-            <Column header="Acciones"><template #body="{data}"><Button icon="pi pi-eye" label="Ver / imprimir" text @click="verGuia(data.id_guia_ingreso)" /></template></Column>
+            <Column header="Acciones">
+    <template #body="{ data }">
+
+        <Button
+            icon="pi pi-eye"
+            label="Ver / imprimir"
+            text
+            @click="verGuia(data.id_guia_ingreso)"
+        />
+
+        <Button
+            v-if="auth.tienePermiso('guias_ingreso.verificar') && data.estado === 'GENERADA'"
+            icon="pi pi-check-circle"
+            label="Verificar recepción"
+            severity="success"
+            text
+            @click="abrirVerificacion(data)"
+        />
+
+    </template>
+</Column>
+            
             <template #empty>No se encontraron guías de ingreso.</template>
         </DataTable>
         <Dialog v-model:visible="dialogVisible" modal header="Nueva guía de ingreso" :style="{width:'900px',maxWidth:'95vw'}" :closable="!guardando" :closeOnEscape="!guardando" @hide="cerrarRegistro">
@@ -500,7 +589,11 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
                 <div><label class="block font-bold mb-2">Persona que entrega (cliente) *</label><InputText v-model="formulario.nombre_entrega_cliente" maxlength="150" fluid :disabled="guardando" /></div>
                 <div class="md:col-span-2"><label class="block font-bold mb-2">Observaciones</label><Textarea v-model="formulario.observaciones" maxlength="2000" rows="3" fluid :disabled="guardando" /></div>
             </div>
-            <p class="mt-3 text-muted-color">La fecha y hora se registrarán automáticamente. Las cajas permanecerán EN TRÁNSITO hasta su verificación y asignación de ubicación.</p>
+            <p class="mt-3 text-muted-color">
+    La fecha y hora se registrarán automáticamente.
+    Las cajas permanecerán EN TRÁNSITO hasta que
+    el Jefe de Almacén confirme su recepción.
+</p>
             <template #footer><Button label="Cancelar" text :disabled="guardando" @click="dialogVisible=false" /><Button label="Registrar guía" icon="pi pi-check" :loading="guardando" :disabled="!puedeRegistrar" @click="guardarGuia" /></template>
         </Dialog>
         <Dialog v-model:visible="detalleVisible" modal header="Detalle de guía de ingreso" :style="{width:'850px',maxWidth:'95vw'}">
@@ -514,5 +607,70 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
                 <p class="font-bold mt-4">Total recogido: {{ detalle.cantidad_recogida }} cajas</p><p>Observaciones: {{ detalle.observaciones || '—' }}</p><Button label="Imprimir guía" icon="pi pi-print" @click="imprimirGuia" />
             </div>
         </Dialog>
+        <Dialog
+    v-model:visible="verificacionVisible"
+    header="Verificar recepción de cajas"
+    modal
+    :style="{ width: '500px', maxWidth: '95vw' }"
+>
+    <div v-if="guiaVerificar">
+
+        <p>
+            <b>N.º guía:</b>
+            {{ guiaVerificar.id_guia_ingreso }}
+        </p>
+
+        <p>
+            <b>Cliente:</b>
+            {{ guiaVerificar.nombre_cliente }}
+        </p>
+
+        <p>
+            <b>Área:</b>
+            {{ guiaVerificar.nombre_area }}
+        </p>
+
+        <p>
+            <b>Cantidad recogida:</b>
+            {{ guiaVerificar.cantidad_recogida }}
+        </p>
+
+        <div class="mt-4">
+            <label class="block font-bold mb-2">
+                Cantidad de cajas recibidas
+            </label>
+
+            <InputNumber
+                v-model="cantidadRecibida"
+                :min="0"
+                :useGrouping="false"
+                fluid
+            />
+        </div>
+
+    </div>
+
+    <template #footer>
+
+    <Button
+        label="Cancelar"
+        icon="pi pi-times"
+        text
+        :disabled="verificando"
+        @click="verificacionVisible = false"
+    />
+
+    <Button
+        label="Confirmar recepción"
+        icon="pi pi-check"
+        severity="success"
+        :loading="verificando"
+        :disabled="cantidadRecibida === null"
+        @click="confirmarRecepcion"
+    />
+
+</template>
+
+</Dialog>
     </div>
 </template>
