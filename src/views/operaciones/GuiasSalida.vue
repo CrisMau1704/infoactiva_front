@@ -603,7 +603,6 @@ onMounted(() => {
                 <p>Solicitud: {{ fecha(detalle.fecha_solicitud) }}</p>
                 <p>Generación: {{ fecha(detalle.fecha_creacion) }}</p>
                 <p>Entrega programada: {{ fecha(detalle.fecha_entrega_programada) }}</p>
-                <p>Entrega efectiva: {{ fecha(detalle.fecha_entrega) }}</p>
                 <p>Responsable de entrega: {{ detalle.nombre_responsable_entrega || '—' }}</p>
                 
                 <DataTable :value="rangos"><Column field="cantidad" header="Cantidad" /><Column field="desde" header="Desde" /><Column field="hasta" header="Hasta" /></DataTable>

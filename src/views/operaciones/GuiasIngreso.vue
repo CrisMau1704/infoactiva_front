@@ -14,6 +14,9 @@ const guias = ref([]);
 const cajas = ref([]);
 const formulario = ref({});
 const codigo = ref('');
+const inputCodigoCaja = ref(null);
+const lecturasPendientes = ref([]);
+const lecturasRechazadas = ref([]);
 const buscar = ref('');
 const pagina = ref(1);
 const porPagina = ref(10);
@@ -28,6 +31,9 @@ const verificacionVisible = ref(false);
 const guiaVerificar = ref(null);
 const cantidadRecibida = ref(null);
 const verificando = ref(false);
+const confirmarLiberacion = ref(false);
+const liberacionVisible = ref(false);
+const liberacion = ref(null);
 const video = ref(null);
 const camara = ref(false);
 const buscarCaja = ref('');
@@ -38,9 +44,14 @@ let solicitudGuias = 0;
 let solicitudDetalle = 0;
 const puedeCrear = computed(() => auth.tienePermiso('guias_ingreso.crear'));
 const primera = computed(() => cajas.value[0]);
+const areasRecojo = computed(() =>
+    [...new Set(cajas.value.map(c => c.nombre_area).filter(Boolean))].join(', ')
+);
 const puedeRegistrar = computed(() => {
     const f = formulario.value;
-    return puedeCrear.value && !guardando.value && !consultando.value && cajas.value.length > 0 &&
+    return puedeCrear.value && !guardando.value && !consultando.value &&
+        lecturasPendientes.value.length === 0 && !codigo.value.trim() &&
+        cajas.value.length > 0 &&
         !!f.nombre_entrega_cliente?.trim();
 });
 
@@ -210,73 +221,129 @@ function abrirRegistro() {
     sesion++;
     cajas.value = [];
     codigo.value = '';
+    lecturasPendientes.value = [];
+    lecturasRechazadas.value = [];
     consultando.value = false;
     formulario.value = { nombre_entrega_cliente: '', observaciones: '' };
     dialogVisible.value = true;
 }
-async function agregarCaja(valor = codigo.value) {
-    const texto = String(valor || '').trim().toUpperCase();
+// Cada Enter captura una lectura completa. Las consultas se procesan en orden,
+// sin deshabilitar el campo y sin borrar el código que se está escribiendo.
+function agregarCaja(valor) {
+    if (!dialogVisible.value || guardando.value) return;
 
-    if (!texto || consultando.value || guardando.value || !dialogVisible.value) return;
+    const desdeCampo = valor === undefined;
+    const texto = String(desdeCampo ? codigo.value : valor ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/['’]/g, '-');
 
-    // Separar el código de caja del ID del cliente
+    if (desdeCampo) {
+        codigo.value = '';
+        enfocarCodigoCaja();
+    }
+
+    if (!texto) return;
+
     const coincidencia = texto.match(/^([A-Z]+-\d{6})(?:-([1-9]\d*))?$/);
 
     if (!coincidencia) {
-        aviso(new Error('El código de caja no es válido.'));
+        registrarLecturaRechazada(texto, 'El código de caja no es válido.');
         return;
     }
 
     const codigoCaja = coincidencia[1];
     const idClienteEtiqueta = coincidencia[2];
 
-    if (cajas.value.length >= 1000) {
-        aviso(new Error('Máximo de 1000 cajas por guía.'));
+    if (cajas.value.length + lecturasPendientes.value.length +
+        (consultando.value ? 1 : 0) >= 1000) {
+        registrarLecturaRechazada(texto, 'Máximo de 1000 cajas por guía. Revise las lecturas pendientes.');
         return;
     }
 
-    if (cajas.value.some(c => c.codigo === codigoCaja)) {
-        aviso(new Error('La caja ya está en la lista.'));
-        return;
-    }
+    lecturasPendientes.value.push({ texto, codigoCaja, idClienteEtiqueta });
+
+    // Si ya hay una consulta en curso, la lectura permanece en la cola.
+    procesarLecturas();
+}
+
+function registrarLecturaRechazada(texto, mensaje) {
+    lecturasRechazadas.value.push({ texto, mensaje });
+    toast.add({
+        severity: 'error',
+        summary: 'Caja no agregada',
+        detail: `${texto}: ${mensaje}`,
+        life: 4000,
+    });
+}
+
+async function procesarLecturas() {
+    if (consultando.value || guardando.value || !dialogVisible.value) return;
 
     const actual = sesion;
     consultando.value = true;
 
     try {
-        const { data: caja } = await GuiaIngresoService.buscarCaja(codigoCaja);
+        while (
+            actual === sesion &&
+            dialogVisible.value &&
+            lecturasPendientes.value.length > 0
+        ) {
+            const lectura = lecturasPendientes.value.shift();
 
-        if (actual !== sesion) return;
+            try {
+                if (cajas.value.some(c => c.codigo === lectura.codigoCaja)) {
+                    throw new Error('La caja ya está en la lista.');
+                }
 
-        if (!caja?.id_caja) {
-            throw new Error('No se recibió una caja válida.');
+                const { data: caja } = await GuiaIngresoService.buscarCaja(lectura.codigoCaja);
+
+                if (actual !== sesion || !dialogVisible.value) return;
+
+                if (!caja?.id_caja) {
+                    throw new Error('No se recibió una caja válida.');
+                }
+
+                if (
+                    lectura.idClienteEtiqueta &&
+                    String(caja.id_cliente) !== lectura.idClienteEtiqueta
+                ) {
+                    throw new Error('El código no corresponde al cliente asignado.');
+                }
+
+                if (cajas.value.some(c => c.id_caja === caja.id_caja)) {
+                    throw new Error('La caja ya está en la lista.');
+                }
+
+                if (primera.value && ['id_cliente', 'id_regional'].some(
+                    k => Number(primera.value[k]) !== Number(caja[k])
+                )) {
+                    throw new Error('La caja pertenece a otro cliente o regional.');
+                }
+
+                if (cajas.value.length >= 1000) {
+                    throw new Error('Máximo de 1000 cajas por guía.');
+                }
+
+                cajas.value.push(caja);
+
+                // Si se reescaneó correctamente, retirar el aviso anterior.
+                lecturasRechazadas.value = lecturasRechazadas.value.filter(
+                    r => r.texto !== lectura.texto
+                );
+            } catch (error) {
+                if (actual !== sesion || !dialogVisible.value) return;
+
+                const mensaje = Object.values(error?.errors || {}).flat().join(' ') ||
+                    error?.message || 'No se pudo consultar la caja.';
+
+                registrarLecturaRechazada(lectura.texto, mensaje);
+            }
         }
-
-        // Verificar el ID del cliente de la etiqueta
-        if (idClienteEtiqueta &&
-            String(caja.id_cliente) !== idClienteEtiqueta) {
-            throw new Error('El código no corresponde al cliente asignado.');
-        }
-
-        if (cajas.value.some(c => c.id_caja === caja.id_caja)) {
-            throw new Error('La caja ya está en la lista.');
-        }
-
-        if (primera.value && ['id_cliente', 'id_area', 'id_regional'].some(
-            k => Number(primera.value[k]) !== Number(caja[k])
-        )) {
-            throw new Error('La caja pertenece a otro cliente, área o regional.');
-        }
-
-        if (actual !== sesion) return;
-
-        cajas.value.push(caja);
-        codigo.value = '';
-
-    } catch (error) {
-        if (actual === sesion) aviso(error);
     } finally {
-        if (actual === sesion) consultando.value = false;
+        if (actual === sesion) {
+            consultando.value = false;
+        }
     }
 }
 function quitarCaja(id) {
@@ -302,12 +369,20 @@ async function iniciarCamara() {
             controlActual.stop();
             detenerCamara();
             agregarCaja(resultado.getText());
+            enfocarCodigoCaja();
         });
         if (actual !== sesionCamara) control.stop();
         else controles = control;
     } catch (error) { if (actual === sesionCamara) { detenerCamara(); aviso(error); } }
 }
-function cerrarRegistro() { sesion++; detenerCamara(); consultando.value = false; }
+function cerrarRegistro() {
+    sesion++;
+    detenerCamara();
+    lecturasPendientes.value = [];
+    lecturasRechazadas.value = [];
+    codigo.value = '';
+    consultando.value = false;
+}
 async function guardarGuia() {
     if (!puedeRegistrar.value) return;
     detenerCamara();
@@ -331,6 +406,7 @@ pagina.value = 1;
 function abrirVerificacion(data) {
     guiaVerificar.value = data;
     cantidadRecibida.value = null;
+    confirmarLiberacion.value = false;
     verificacionVisible.value = true;
 }
 
@@ -361,17 +437,24 @@ async function confirmarRecepcion() {
             guiaVerificar.value.id_guia_ingreso,
             {
                 cantidad_recibida: cantidadRecibida.value,
+                confirmar_liberacion: confirmarLiberacion.value,
             }
         );
 
         toast.add({
             severity: 'success',
             summary: 'Recepción confirmada',
-            detail: respuesta.message,
+            detail: `${cantidadRecibida.value} cajas en custodia y ${respuesta.cantidad_liberada || 0} cajas liberadas.`,
             life: 4000,
         });
 
         verificacionVisible.value = false;
+
+        // Usar el histórico exacto guardado en el backend.
+        if (respuesta.liberacion?.cantidad_liberada > 0) {
+            liberacion.value = respuesta.liberacion;
+            liberacionVisible.value = true;
+        }
 
         await cargarGuias();
 
@@ -406,10 +489,21 @@ async function verGuia(id) {
         detalle.value = g; detalleVisible.value = true;
     } catch (error) { if (actual === solicitudDetalle) aviso(error); }
 }
+
+async function enfocarCodigoCaja() {
+    await nextTick();
+
+    if (dialogVisible.value && !guardando.value) {
+        const input = inputCodigoCaja.value?.$el ?? inputCodigoCaja.value;
+        // No seleccionar ni borrar texto: podría estar llegando otra lectura.
+        input?.focus?.();
+    }
+}
 const rangos = computed(() => {
     const lista = [...(detalle.value?.detalles || [])]
         .sort((a, b) =>
             Number(a.id_guia_salida) - Number(b.id_guia_salida) ||
+            Number(a.id_area) - Number(b.id_area) ||
             a.caja.codigo.localeCompare(b.caja.codigo, undefined, {
                 numeric: true
             })
@@ -429,6 +523,7 @@ const rangos = computed(() => {
             ultimo &&
             idGuiaSalida != null &&
             ultimo.id_guia_salida === idGuiaSalida &&
+            ultimo.id_area === d.id_area &&
             a && b &&
             a[1] === b[1] &&
             a[2].length === b[2].length &&
@@ -439,6 +534,8 @@ const rangos = computed(() => {
         } else {
             resultado.push({
                 id_guia_salida: idGuiaSalida,
+                id_area: d.id_area,
+                nombre_area: d.nombre_area,
                 desde: codigo,
                 hasta: codigo,
                 cantidad: 1
@@ -453,7 +550,7 @@ function imprimirGuia() {
     const g = detalle.value;
     if (!g) return;
     const e = escapeHtml;
-    const filas = Array.from({ length: Math.max(8, rangos.value.length) }, (_, i) => { const r = rangos.value[i]; return `<tr><td>${i+1}</td><td>${r?.cantidad ?? ''}</td><td>${e(r?.desde)}</td><td>${e(r?.hasta)}</td></tr>`; }).join('');
+    const filas = Array.from({ length: Math.max(8, rangos.value.length) }, (_, i) => { const r = rangos.value[i]; return `<tr><td>${i+1}</td><td>${e(r?.id_guia_salida)}</td><td>${e(r?.nombre_area)}</td><td>${r?.cantidad ?? ''}</td><td>${e(r?.desde)}</td><td>${e(r?.hasta)}</td></tr>`; }).join('');
     const campo = (n,v) => `<div><b>${n}:</b> ${e(v)}</div>`;
     const iframe = document.createElement('iframe');
 
@@ -473,9 +570,63 @@ function imprimirGuia() {
         ventana.print();
     };
 
-    iframe.srcdoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guía de ingreso</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:10pt Arial;color:#163340}header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid}h2{font-size:14pt}.datos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:15px 0}.datos div{border-bottom:1px dotted #888;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse}td,th{border:1px solid;padding:5px;text-align:center;overflow-wrap:anywhere}td{height:25px}thead{display:table-header-group}tr{break-inside:avoid}footer{display:flex;break-inside:avoid;margin-top:20px}footer div{flex:1;border:1px solid;padding:8px;min-width:0;overflow-wrap:anywhere}footer span{display:block;margin-top:45px;border-top:1px solid;text-align:center}</style></head><body><header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE INGRESO DE ALMACÉN</h2><b>N.º ${e(String(g.id_guia_ingreso).padStart(6,'0'))}</b></header><div class="datos">${campo('Cliente',g.cliente?.nombre)}${campo('Área',g.area?.nombre)}${campo('Responsable del recojo',g.nombre_responsable)}${campo('Regional',g.regional?.nombre)}${campo('Almacén',g.almacen?.nombre)}${campo('Fecha y hora de recojo',fecha(g.fecha_recojo))}</div><table><thead><tr><th rowspan="2">N.º</th><th rowspan="2">Cantidad</th><th colspan="2">RANGOS</th></tr><tr><th>DESDE</th><th>HASTA</th></tr></thead><tbody>${filas}</tbody></table><p><b>Total recogido: ${e(g.cantidad_recogida)} cajas</b></p><p>Observaciones: ${e(g.observaciones)}</p><footer><div><b>CLIENTE</b><p>Nombre: ${e(g.nombre_entrega_cliente)}</p><span>ENTREGUÉ CONFORME</span></div><div><b>RECIBE INFOACTIVA</b><p>Nombre: ${e(g.nombre_responsable)}</p><span>RECIBÍ CONFORME</span></div><div><b>ALMACÉN INFOACTIVA</b><p>Nombre: __________________</p><p>Cargo: __________________</p><p>Hora: __________________</p><span>V.º B.º JEFE DE ALMACÉN</span></div></footer></body></html>`;
+    iframe.srcdoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guía de ingreso</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:10pt Arial;color:#163340}header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid}h2{font-size:14pt}.datos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:15px 0}.datos div{border-bottom:1px dotted #888;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse}td,th{border:1px solid;padding:5px;text-align:center;overflow-wrap:anywhere}td{height:25px}thead{display:table-header-group}tr{break-inside:avoid}footer{display:flex;break-inside:avoid;margin-top:20px}footer div{flex:1;border:1px solid;padding:8px;min-width:0;overflow-wrap:anywhere}footer span{display:block;margin-top:45px;border-top:1px solid;text-align:center}</style></head><body><header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE INGRESO DE ALMACÉN</h2><b>N.º ${e(String(g.id_guia_ingreso).padStart(6,'0'))}</b></header><div class="datos">${campo('Cliente',g.cliente?.nombre)}${campo('Áreas',g.nombre_area || g.area?.nombre)}${campo('Responsable del recojo',g.nombre_responsable)}${campo('Regional',g.regional?.nombre)}${campo('Almacén',g.almacen?.nombre)}${campo('Fecha y hora de recojo',fecha(g.fecha_recojo))}</div><table><thead><tr><th rowspan="2">N.º</th><th rowspan="2">Guía salida</th><th rowspan="2">Área</th><th rowspan="2">Cantidad</th><th colspan="2">RANGOS</th></tr><tr><th>DESDE</th><th>HASTA</th></tr></thead><tbody>${filas}</tbody></table><p><b>Total recogido: ${e(g.cantidad_recogida)} cajas</b></p><p>Observaciones: ${e(g.observaciones)}</p><footer><div><b>CLIENTE</b><p>Nombre: ${e(g.nombre_entrega_cliente)}</p><span>ENTREGUÉ CONFORME</span></div><div><b>RECIBE INFOACTIVA</b><p>Nombre: ${e(g.nombre_responsable)}</p><span>RECIBÍ CONFORME</span></div><div><b>ALMACÉN INFOACTIVA</b><p>Nombre: __________________</p><p>Cargo: __________________</p><p>Hora: __________________</p><span>V.º B.º JEFE DE ALMACÉN</span></div></footer></body></html>`;
     document.body.appendChild(iframe);
 }
+function imprimirGuiaLiberacion(g = liberacion.value) {
+    if (!g?.cajas?.length) return;
+
+    const e = escapeHtml;
+    const filas = g.cajas.map((c, i) => `<tr>
+        <td>${i + 1}</td>
+        <td>${e(c.id_guia_salida)}</td>
+        <td>${e(c.nombre_area)}</td>
+        <td>${e(c.codigo)}</td>
+        <td>DISPONIBLE</td>
+    </tr>`).join('');
+
+    const campo = (n, v) => `<div><b>${n}:</b> ${e(v)}</div>`;
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;width:0;height:0;border:0';
+
+    iframe.onload = () => {
+        const ventana = iframe.contentWindow;
+        ventana.onafterprint = () => iframe.remove();
+        ventana.focus();
+        ventana.print();
+    };
+
+    iframe.srcdoc = `<!doctype html><html lang="es"><head>
+        <meta charset="utf-8"><title>Guía de liberación - ingreso ${e(g.id_guia_ingreso)}</title>
+        <style>
+            @page{size:A4;margin:15mm}*{box-sizing:border-box}
+            body{font:11pt Arial;color:#163340}
+            header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid;gap:12px}
+            h2{font-size:14pt}.datos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}
+            table{width:100%;border-collapse:collapse}td,th{border:1px solid;padding:7px;text-align:center}
+            thead{display:table-header-group}tr{break-inside:avoid}
+            .firma{margin-top:65px;text-align:center;break-inside:avoid}
+        </style></head><body>
+        <header><b>INFOACTIVA S.R.L.</b><h2>GUÍA DE LIBERACIÓN DE CAJAS</h2></header>
+        <div class="datos">
+            ${campo('Guía de ingreso',g.id_guia_ingreso)}
+            ${campo('Fecha de recepción',fecha(g.fecha_ingreso))}
+            ${campo('Cliente',g.nombre_cliente)}
+            ${campo('Áreas de liberación',g.nombre_area)}
+            ${campo('Regional',g.nombre_regional)}
+            ${campo('Almacén',g.nombre_almacen)}
+            ${campo('ID jefe de almacén',g.id_usuario_recepcion)}
+        </div>
+        <table><thead><tr><th>N.º</th><th>Guía salida</th><th>Área</th><th>Código</th><th>Estado al liberar</th></tr></thead>
+        <tbody>${filas}</tbody></table>
+        <p><b>Total liberado: ${e(g.cantidad_liberada)} cajas.</b></p>
+        <p>Cajas devueltas vacías y liberadas para una nueva asignación en la fecha indicada.</p>
+        <div class="firma">______________________________<p>JEFE DE ALMACÉN</p></div>
+        </body></html>`;
+
+    document.body.appendChild(iframe);
+}
+
 onMounted(cargarGuias);
 onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; });
 </script>
@@ -570,16 +721,46 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
             
             <template #empty>No se encontraron guías de ingreso.</template>
         </DataTable>
-        <Dialog v-model:visible="dialogVisible" modal header="Nueva guía de ingreso" :style="{width:'900px',maxWidth:'95vw'}" :closable="!guardando" :closeOnEscape="!guardando" @hide="cerrarRegistro">
-            <div class="flex flex-wrap gap-2 mb-3"><InputText v-model="codigo" placeholder="Código de caja" maxlength="50" :disabled="guardando || consultando" @keyup.enter="agregarCaja()" /><Button label="Agregar" icon="pi pi-plus" :loading="consultando" :disabled="guardando" @click="agregarCaja()" /><Button v-if="!camara" label="Escanear" icon="pi pi-camera" outlined :disabled="guardando || consultando" @click="iniciarCamara" /><Button v-else label="Cerrar cámara" outlined @click="detenerCamara" /></div>
+        <Dialog v-model:visible="dialogVisible" modal header="Nueva guía de ingreso" :style="{width:'900px',maxWidth:'95vw'}" :closable="!guardando && !consultando" :closeOnEscape="!guardando && !consultando" @show="enfocarCodigoCaja" @hide="cerrarRegistro">
+            <div class="flex flex-wrap gap-2 mb-3">
+                <InputText ref="inputCodigoCaja" v-model="codigo" placeholder="Código de caja"
+                    maxlength="50" :disabled="guardando" autofocus
+                    @keydown.enter.prevent="agregarCaja()" />
+                <Button label="Agregar" icon="pi pi-plus" :disabled="guardando || !codigo.trim()"
+                    @click="agregarCaja()" />
+                <Button v-if="!camara" label="Escanear" icon="pi pi-camera" outlined
+                    :disabled="guardando || consultando" @click="iniciarCamara" />
+                <Button v-else label="Cerrar cámara" outlined @click="detenerCamara" />
+            </div>
+
+            <div v-if="consultando" class="mb-3 text-sm text-muted-color" role="status">
+                <i class="pi pi-spin pi-spinner mr-2"></i>
+                Validando {{ lecturasPendientes.length + 1 }} lectura(s).
+                Puede seguir escaneando.
+            </div>
+
+            <div v-if="lecturasRechazadas.length" class="mb-3 p-3 border border-surface rounded-border">
+                <div class="flex items-center justify-between gap-2">
+                    <b class="text-red-500">Lecturas no agregadas ({{ lecturasRechazadas.length }})</b>
+                    <Button label="Limpiar avisos" text size="small" severity="secondary"
+                        @click="lecturasRechazadas = []" />
+                </div>
+                <ul class="list-disc pl-5 mt-2 text-sm" style="max-height:120px;overflow:auto">
+                    <li v-for="(lectura, i) in lecturasRechazadas" :key="i">
+                        <b>{{ lectura.texto }}</b>: {{ lectura.mensaje }}
+                    </li>
+                </ul>
+                <p class="text-sm text-muted-color mt-2">Revise las cajas rechazadas y vuelva a escanearlas si corresponde.</p>
+            </div>
             <video v-if="camara" ref="video" autoplay muted playsinline style="width:100%;max-height:260px;background:#000" />
-            <div v-if="primera" class="p-3 border border-surface rounded-border mb-4"><p><b>Cliente:</b> {{ primera.nombre_cliente }}</p><p><b>Área:</b> {{ primera.nombre_area }}</p><p><b>Regional:</b> {{ primera.nombre_regional }}</p><p><b>Almacén:</b> {{ primera.nombre_almacen }}</p><p><b>Responsable:</b> {{ primera.nombre_responsable }}</p></div>
+            <div v-if="primera" class="p-3 border border-surface rounded-border mb-4"><p><b>Cliente:</b> {{ primera.nombre_cliente }}</p><p><b>Áreas:</b> {{ areasRecojo }}</p><p><b>Regional:</b> {{ primera.nombre_regional }}</p><p><b>Almacén:</b> {{ primera.nombre_almacen }}</p><p><b>Responsable:</b> {{ primera.nombre_responsable }}</p></div>
             <DataTable :value="cajas" dataKey="id_caja" paginator :rows="5" class="mb-4">
                 <Column header="Código de caja">
     <template #body="{ data }">
         {{ data.codigo }}-{{ data.id_cliente }}
     </template>
 </Column><Column field="id_guia_salida" header="Guía salida" />
+                <Column field="nombre_area" header="Área" />
                 <Column><template #body="{data}"><Button icon="pi pi-trash" severity="danger" text :disabled="guardando || consultando" @click="quitarCaja(data.id_caja)" /></template></Column>
                 <template #empty>Escanee o ingrese el código de una caja.</template>
             </DataTable>
@@ -594,22 +775,38 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
     Las cajas permanecerán EN TRÁNSITO hasta que
     el Jefe de Almacén confirme su recepción.
 </p>
-            <template #footer><Button label="Cancelar" text :disabled="guardando" @click="dialogVisible=false" /><Button label="Registrar guía" icon="pi pi-check" :loading="guardando" :disabled="!puedeRegistrar" @click="guardarGuia" /></template>
+            <template #footer><Button label="Cancelar" text :disabled="guardando || consultando" @click="dialogVisible=false" /><Button label="Registrar guía" icon="pi pi-check" :loading="guardando" :disabled="!puedeRegistrar" @click="guardarGuia" /></template>
         </Dialog>
         <Dialog v-model:visible="detalleVisible" modal header="Detalle de guía de ingreso" :style="{width:'850px',maxWidth:'95vw'}">
-            <div v-if="detalle"><h4>Guía N.º {{ detalle.id_guia_ingreso }}</h4><p>Cliente: {{ detalle.cliente?.nombre }}</p><p>Área: {{ detalle.area?.nombre }}</p><p>Regional: {{ detalle.regional?.nombre }}</p><p>Almacén: {{ detalle.almacen?.nombre }}</p><p>Responsable: {{ detalle.nombre_responsable }}</p><p>Persona que entrega: {{ detalle.nombre_entrega_cliente }}</p><p>Recojo: {{ fecha(detalle.fecha_recojo) }}</p><p>Estado: {{ detalle.estado }}</p>
+            <div v-if="detalle"><h4>Guía N.º {{ detalle.id_guia_ingreso }}</h4>
+            <p>Cliente: {{ detalle.cliente?.nombre }}</p>
+            <p>Áreas: {{ detalle.nombre_area || detalle.area?.nombre || "—" }}</p>
+            <p>Regional: {{ detalle.regional?.nombre }}</p>
+            <p>Almacén: {{ detalle.almacen?.nombre }}</p>
+            <p>Responsable: {{ detalle.nombre_responsable }}</p>
+            <p>Persona que entrega: {{ detalle.nombre_entrega_cliente }}</p>
+            <p>Recojo: {{ fecha(detalle.fecha_recojo) }}</p>
+            <p>Estado: {{ detalle.estado }}</p>
                 <DataTable :value="rangos">
     <Column field="id_guia_salida" header="Nro. guía salida" />
+    <Column field="nombre_area" header="Área" />
     <Column field="cantidad" header="Cantidad" />
     <Column field="desde" header="Desde" />
     <Column field="hasta" header="Hasta" />
 </DataTable>
-                <p class="font-bold mt-4">Total recogido: {{ detalle.cantidad_recogida }} cajas</p><p>Observaciones: {{ detalle.observaciones || '—' }}</p><Button label="Imprimir guía" icon="pi pi-print" @click="imprimirGuia" />
+                <p class="font-bold mt-4">Total recogido: {{ detalle.cantidad_recogida }} cajas</p><p>Observaciones: {{ detalle.observaciones || '—' }}</p><div class="flex flex-wrap gap-2 mt-3">
+                    <Button label="Imprimir guía" icon="pi pi-print" @click="imprimirGuia" />
+                    <Button v-if="detalle.liberacion?.cantidad_liberada > 0"
+                        label="Imprimir guía de liberación" icon="pi pi-print"
+                        outlined @click="imprimirGuiaLiberacion(detalle.liberacion)" />
+                </div>
             </div>
         </Dialog>
         <Dialog
     v-model:visible="verificacionVisible"
     header="Verificar recepción de cajas"
+    :closable="!verificando"
+    :closeOnEscape="!verificando"
     modal
     :style="{ width: '500px', maxWidth: '95vw' }"
 >
@@ -644,8 +841,14 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
                 v-model="cantidadRecibida"
                 :min="0"
                 :useGrouping="false"
+                :disabled="verificando"
                 fluid
             />
+            <div class="mt-4 flex items-center gap-2">
+                <input type="checkbox" id="confirmarLiberacion"
+                    v-model="confirmarLiberacion" :disabled="verificando" />
+                <label for="confirmarLiberacion">Confirmo que todas las cajas sobrantes regresaron vacías al almacén.</label>
+            </div>
         </div>
 
     </div>
@@ -672,5 +875,19 @@ onBeforeUnmount(() => { cerrarRegistro(); solicitudGuias++; solicitudDetalle++; 
 </template>
 
 </Dialog>
+        <Dialog v-model:visible="liberacionVisible" modal header="Liberación de cajas"
+            :style="{ width: '500px', maxWidth: '95vw' }">
+            <div v-if="liberacion">
+                <p>Recepción confirmada correctamente.</p>
+                <p><b>Guía de ingreso:</b> {{ liberacion.id_guia_ingreso }}</p>
+                <p><b>Cajas liberadas:</b> {{ liberacion.cantidad_liberada }}</p>
+                <Tag value="DISPONIBLE" severity="success" />
+            </div>
+            <template #footer>
+                <Button label="Cerrar" text @click="liberacionVisible = false" />
+                <Button label="Imprimir guía de liberación" icon="pi pi-print"
+                    @click="imprimirGuiaLiberacion(liberacion)" />
+            </template>
+        </Dialog>
     </div>
 </template>
